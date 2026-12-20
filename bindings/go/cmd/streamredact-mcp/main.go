@@ -1,4 +1,4 @@
-// Command streamredact-mcp runs a loopback-only stateless MCP relay.
+// Command streamredact-mcp runs a loopback-only MCP relay.
 package main
 
 import (
@@ -25,7 +25,8 @@ func local(next http.Handler) http.Handler {
 }
 
 func main() {
-	target := flag.String("upstream", "", "fixed stateless MCP endpoint")
+	sessions := flag.Bool("sessions", false, "require session aliases for a stateful upstream")
+	target := flag.String("upstream", "", "fixed MCP endpoint")
 	file := flag.String("policy", "", "path to JSON policy")
 	paths := flag.String("paths", "$.result.content[*].text", "comma-separated result paths")
 	flag.Parse()
@@ -38,7 +39,12 @@ func main() {
 		log.Fatal("cannot initialize native policy")
 	}
 	defer engine.Close()
-	h, err := mcprelay.New(engine, *target, strings.Split(*paths, ","))
+	var h http.Handler
+	if *sessions {
+		h, err = mcprelay.NewSessionHandler(engine, *target, strings.Split(*paths, ","), 128, 30*time.Minute)
+	} else {
+		h, err = mcprelay.New(engine, *target, strings.Split(*paths, ","))
+	}
 	if err != nil {
 		log.Fatal("invalid relay configuration")
 	}

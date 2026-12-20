@@ -33,7 +33,7 @@ for src in json_stream.go json_stream_cgo.go json_stream_cgo_test.go engine.go e
 done
 if [ "$1" = native ]; then
     mkdir -p "$out/go/lib" "$out/go/mcprelay" "$out/go/cmd/streamredact-mcp"
-    cp bindings/go/mcprelay/relay.go bindings/go/mcprelay/relay_test.go "$out/go/mcprelay/"
+    cp bindings/go/mcprelay/relay.go bindings/go/mcprelay/relay_test.go bindings/go/mcprelay/session.go bindings/go/mcprelay/session_test.go "$out/go/mcprelay/"
     cp bindings/go/cmd/streamredact-mcp/main.go bindings/go/cmd/streamredact-mcp/main_test.go "$out/go/cmd/streamredact-mcp/"
     cp bindings/go/lib/libstreamredact_go.a "$out/go/lib/"
     cp bindings/go/native_stamp.go "$out/go/"
