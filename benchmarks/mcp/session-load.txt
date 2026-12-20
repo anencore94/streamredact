@@ -1,0 +1,10 @@
+8 sessions 640 allowed 160 denied p50=222.334µs p95=461.042µs p99=603.916µs
+8 sessions 640 allowed 160 denied p50=202.875µs p95=528.333µs p99=740µs
+8 sessions 640 allowed 160 denied p50=222.667µs p95=876.208µs p99=1.149417ms
+8 sessions 640 allowed 160 denied p50=171.75µs p95=532.958µs p99=886.334µs
+8 sessions 640 allowed 160 denied p50=136.708µs p95=399.375µs p99=565.375µs
+8 sessions 640 allowed 160 denied p50=141.917µs p95=445.625µs p99=668.292µs
+8 sessions 640 allowed 160 denied p50=140.667µs p95=391.667µs p99=493.875µs
+8 sessions 640 allowed 160 denied p50=214.75µs p95=632.458µs p99=829.208µs
+8 sessions 640 allowed 160 denied p50=156.792µs p95=503.875µs p99=635.166µs
+8 sessions 640 allowed 160 denied p50=137.417µs p95=405.291µs p99=535.208µs

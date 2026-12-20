@@ -43,7 +43,7 @@ It is unsuitable for estimating incremental engine memory. The 100 MiB row
 exercises only the transformer beyond the PII plugin's default 10 MiB text
 limit and the relay's 16 MiB document limit.
 
-## Native relay
+## Original native relay
 
 [Loopback benchmark](../../bindings/go/mcprelay/relay_test.go) ·
 [Initial run](relay-before.txt) · [Final run](relay.txt)
@@ -63,7 +63,46 @@ Go allocations per operation, excluding native allocations and peak RSS.
 | 10 MiB | 37.19 ms | 62.11 ms | 88.67 MB | 109.24 MB |
 
 The initial version decoded full SSE results twice and grew buffers dynamically.
-The final version checks the event method before decoding the terminal result,
+The first revision checks the event method before decoding the terminal result,
 preallocates output and uses known JSON content lengths. For 10 MiB SSE the
 initial run used 186.83 MB per operation and 79.08 ms. Small JSON cases were
 slower on the second run. Five iterations cannot establish timing significance.
+
+## Session-capable relay
+
+[Before and after](session-relay.csv) · [Concurrent runs](session-load.txt) ·
+[Tests](../../bindings/go/mcprelay/session_test.go)
+
+The following comparison supersedes the five-operation sample above. The same
+stateless benchmark ran at 81ca03f and with the session-capable handler in
+default mode on the same Apple M2, Go 1.27.4 and native archive. Each cell is
+the median of three ten-operation means. Run the following in bindings/go.
+
+```sh
+go test -tags streamredact_native -run '^$' -bench BenchmarkRelay -benchtime=10x -count=3 ./mcprelay
+go test -tags streamredact_native -count=10 -run TestConcurrentSessions -v ./mcprelay
+```
+
+| Padding | JSON before → after (ms) | SSE before → after (ms) |
+| --- | ---: | ---: |
+| 1 KiB | 0.236 → 0.153 | 0.191 → 0.141 |
+| 64 KiB | 0.542 → 0.294 | 0.681 → 0.293 |
+| 1 MiB | 4.234 → 2.348 | 6.546 → 2.669 |
+| 10 MiB | 41.279 → 15.544 | 62.001 → 17.973 |
+
+The relay validates envelope fields while inspecting tokens, feeds JSON
+directly from HTTP into the redactor and compacts SSE lines in one event
+buffer. It still retains a complete approved reply before writing any bytes.
+At 10 MiB cumulative Go allocations per operation fell from 88.65 to 44.15 MB
+for JSON and 109.22 to 54.67 MB for SSE. Small timings include scheduling noise.
+No RSS, long-duration or cross-machine guarantee follows from this run.
+
+The separate load test used eight concurrent sessions with 100 sequential
+calls each, repeated ten times. Four upstream sessions returned JSON and four
+returned SSE. Each run checked 640 allowed results for session identity and
+two replacements, plus 160 rejected requests. Across 8,000 attempts, exactly
+6,400 reached the loopback tool. The medians of the ten runs' p50, p95 and p99
+were 0.164, 0.482 and 0.652 ms. These include fast local denials, use small
+synthetic payloads and exclude session setup. The front end uses an in-process
+HTTP recorder. The upstream uses real TCP. The standalone SDK and ContextForge
+smoke tests measure correctness separately.
