@@ -32,11 +32,13 @@ for src in json_stream.go json_stream_cgo.go json_stream_cgo_test.go engine.go e
     cp "bindings/go/$src" "$out/go/$src"
 done
 if [ "$1" = native ]; then
-    mkdir -p "$out/go/lib"
+    mkdir -p "$out/go/lib" "$out/go/mcprelay" "$out/go/cmd/streamredact-mcp"
+    cp bindings/go/mcprelay/relay.go bindings/go/mcprelay/relay_test.go "$out/go/mcprelay/"
+    cp bindings/go/cmd/streamredact-mcp/main.go bindings/go/cmd/streamredact-mcp/main_test.go "$out/go/cmd/streamredact-mcp/"
     cp bindings/go/lib/libstreamredact_go.a "$out/go/lib/"
     cp bindings/go/native_stamp.go "$out/go/"
     printf '%s %s %s\n' "$rev" "$(go env GOOS)" "$(go env GOARCH)" > "$out/BUILD"
-    (cd "$out" && shasum -a 256 BUILD go/lib/*.a go/internal/*/*.go go/*.go go/go.* go/*/*.go go/*/go.* > SHA256SUMS)
+    (cd "$out" && shasum -a 256 BUILD go/lib/*.a go/cmd/streamredact-mcp/*.go go/internal/*/*.go go/*.go go/go.* go/*/*.go go/*/go.* > SHA256SUMS)
 else
     cp "$STREAMREDACT_WASM" bindings/wasm/streamredact.mjs "$out/"
     (cd "$out" && shasum -a 256 streamredact_wasm.wasm streamredact.mjs go/internal/*/*.go go/*.go go/go.* go/*/*.go go/*/go.* > SHA256SUMS)
