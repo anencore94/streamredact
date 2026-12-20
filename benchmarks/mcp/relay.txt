@@ -1,0 +1,14 @@
+goos: darwin
+goarch: arm64
+pkg: github.com/anencore94/streamredact/bindings/go/mcprelay
+cpu: Apple M2
+BenchmarkRelay/1KiB/application/json-4 5 507300 ns/op 2.02 MB/s 87843 B/op 377 allocs/op
+BenchmarkRelay/1KiB/text/event-stream-4 5 295142 ns/op 3.47 MB/s 80518 B/op 356 allocs/op
+BenchmarkRelay/64KiB/application/json-4 5 770492 ns/op 85.06 MB/s 687587 B/op 398 allocs/op
+BenchmarkRelay/64KiB/text/event-stream-4 5 898525 ns/op 72.94 MB/s 897136 B/op 417 allocs/op
+BenchmarkRelay/1MiB/application/json-4 5 5505458 ns/op 190.46 MB/s 9708137 B/op 948 allocs/op
+BenchmarkRelay/1MiB/text/event-stream-4 5 6891775 ns/op 152.15 MB/s 12726998 B/op 947 allocs/op
+BenchmarkRelay/10MiB/application/json-4 5 37192600 ns/op 281.93 MB/s 88665393 B/op 5563 allocs/op
+BenchmarkRelay/10MiB/text/event-stream-4 5 62108767 ns/op 168.83 MB/s 109236003 B/op 5569 allocs/op
+PASS
+ok github.com/anencore94/streamredact/bindings/go/mcprelay 0.839s

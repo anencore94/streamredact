@@ -2,6 +2,8 @@
 
 Use this guide when adding StreamRedact to an application. For a walkthrough see the [human README](README.md). For changes to this repository follow [AGENTS.md](AGENTS.md).
 
+For an MCP gateway, use the [CPEX plugin or stateless Go handler](docs/mcp-gateway.md) from this checkout. Run the [loopback smoke test](examples/mcp/smoke.py) before connecting a tool. Preserve the full request gate and withhold partial replies.
+
 ## Choose the output contract first
 
 Place the filter where the application already has the field. Skip intermediate JSON encoding and parsing when the input is plain bytes or decoded text. Keep required protocol decoding and final serialization. [Compare filter placement](benchmarks/json-placement.md) before attributing a speedup to the matcher.
