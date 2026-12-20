@@ -33,3 +33,7 @@ if [ "${STREAMREDACT_TEST_MEDIA:-0}" = 1 ]; then
     "$python" -I -m pip install -r "$root/examples/media/requirements.txt"
     sh "$root/scripts/check-media.sh" "$python"
 fi
+if [ "${STREAMREDACT_TEST_CONTEXTFORGE:-0}" = 1 ]; then
+    "$python" -I -m pip install 'cpex==0.1.4'
+    "$python" -I "$root/integration/optional/test_contextforge.py" -v
+fi

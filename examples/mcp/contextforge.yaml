@@ -1,0 +1,7 @@
+plugins:
+  - name: StreamRedact
+    kind: streamredact_adapter.contextforge.StreamRedactPlugin
+    hooks: [tool_pre_invoke, tool_post_invoke]
+    mode: sequential
+    config:
+      dlp_patterns: ['DEMO-[0-9]{6}']
