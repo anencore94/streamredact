@@ -109,6 +109,22 @@ func TestJSONStreamRejectsUnsupportedPolicy(t *testing.T) {
 	}
 }
 
+func TestMaskTextBorrowedSpans(t *testing.T) {
+	ctx := context.Background()
+	e, err := NewNative(ctx, []byte(`{"dlp_patterns":["DEMO-[0-9]{6}"]}`), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { e.Close() })
+	gap := strings.Repeat("한🙂", 1<<16)
+	for _, input := range []string{gap + "DEMO-123456", "DEMO-123456" + gap, gap + "DEMO-123456" + gap + "DEMO-123456" + gap} {
+		got, count, err := e.MaskText(ctx, input)
+		if err != nil || count != uint64(strings.Count(input, "DEMO-123456")) || got != strings.ReplaceAll(input, "DEMO-123456", "[REDACTED]") {
+			t.Fatalf("incorrect borrowed span replacement: count=%d, err=%v", count, err)
+		}
+	}
+}
+
 func TestMaskText(t *testing.T) {
 	ctx := context.Background()
 	e, err := NewNative(ctx, []byte(`{"dlp_patterns":["DEMO-[0-9]{6}\\b","abc","bcdef"]}`), 1)

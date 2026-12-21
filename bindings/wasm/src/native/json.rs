@@ -132,11 +132,11 @@ unsafe extern "C" fn sdlp_v1_mask_text(
         if policy.first_match(input).is_none() {
             return Some(0);
         }
-        let mut stream = policy.replacer_shared(b"[REDACTED]");
+        // Keep small marker writes batched. Large unchanged spans may pass
+        // straight through to the synchronous Go callback during this loan.
         let mut sink = BufWriter::with_capacity(CAP, Bridge(handle, cb));
-        let count = stream
-            .push(input, &mut sink)
-            .and_then(|()| stream.finish(&mut sink))
+        let count = policy
+            .replace_field(input, b"[REDACTED]", &mut sink)
             .and_then(|n| sink.flush().map(|()| n));
         let _ = sink.into_parts();
         count.ok().filter(|n| *n > 0)
