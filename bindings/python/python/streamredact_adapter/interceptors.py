@@ -5,7 +5,7 @@ JSON keys before decoding. Never dispatch or return raw input on an exception.
 """
 from streamredact_native import Scanner
 
-from .agent import AgentPolicy, _json_fields
+from .agent import AgentPolicy, _json_fields, _record_hit
 
 _HOOKS = (
     ("streamredact-check", "validation", "request"),
@@ -43,7 +43,15 @@ class ToolPolicy:
                     self.check(value)
                 return value
             stream = self._redactor()
-            masked = (stream.push(raw) + stream.finish()).decode()
+            output = stream.push(raw) + stream.finish()
+            # A leading marker is never a JSON array. Recheck the exact bytes
+            # for residual matches without raising a JSON syntax exception.
+            if output.startswith(b"[REDACTED]"):
+                if (hit := self.policy.scanner.scan_chunks([output])) is not None:
+                    _record_hit("rule", hit)
+                    raise ValueError("restricted field")
+                return output.decode()
+            masked = output.decode()
             self.check(masked)
             return masked
         if isinstance(value, list):
