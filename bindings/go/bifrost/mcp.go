@@ -22,13 +22,20 @@ var _ schemas.MCPPlugin = (*MCPGuard)(nil)
 func (*MCPGuard) GetName() string { return "streamredact-mcp" }
 func (*MCPGuard) Cleanup() error  { return nil }
 
+func nonTool(kind schemas.MCPRequestType) bool {
+	switch kind {
+	case schemas.MCPRequestTypePing, schemas.MCPRequestTypeListTools,
+		schemas.MCPRequestTypeListResources, schemas.MCPRequestTypeListResourceTemplates,
+		schemas.MCPRequestTypeListPrompts, schemas.MCPRequestTypeGetPrompt,
+		schemas.MCPRequestTypeReadResource, schemas.MCPRequestTypeComplete:
+		return true
+	}
+	return false
+}
+
 func (p *MCPGuard) PreMCPHook(ctx *schemas.BifrostContext, req *schemas.BifrostMCPRequest) (*schemas.BifrostMCPRequest, *schemas.MCPPluginShortCircuit, error) {
 	if req != nil && req.ChatAssistantMessageToolCall == nil && req.ResponsesToolMessage == nil && req.BifrostMCPExecuteToolRequest == nil {
-		switch req.RequestType {
-		case schemas.MCPRequestTypePing, schemas.MCPRequestTypeListTools,
-			schemas.MCPRequestTypeListResources, schemas.MCPRequestTypeListResourceTemplates,
-			schemas.MCPRequestTypeListPrompts, schemas.MCPRequestTypeGetPrompt,
-			schemas.MCPRequestTypeReadResource, schemas.MCPRequestTypeComplete:
+		if nonTool(req.RequestType) {
 			return req, nil, nil
 		}
 	}

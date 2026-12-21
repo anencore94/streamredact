@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -18,12 +19,26 @@ import (
 )
 
 func TestMCPDispatch(t *testing.T) {
+	for _, mode := range []string{"request", "block", "mask"} {
+		t.Run(mode, func(t *testing.T) { testDispatch(t, mode) })
+	}
+}
+
+func testDispatch(t *testing.T, mode string) {
 	var requests, received, calls atomic.Int64
 	svc := server.NewMCPServer("local", "1", server.WithToolCapabilities(true))
 	svc.AddTool(mcp.NewTool("read", mcp.WithString("path", mcp.Required())), func(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		calls.Add(1)
 		path, _ := req.GetArguments()["path"].(string)
-		if path != "DEMO-12345x" {
+		switch path {
+		case "secret":
+			return mcp.NewToolResultText("found DEMO-123456"), nil
+		case "embedded":
+			return mcp.NewToolResultText(`{"x":"DEMO-12345\u0036"}`), nil
+		case "failure":
+			return mcp.NewToolResultError("failure DEMO-123456"), nil
+		case "DEMO-12345x":
+		default:
 			t.Error("unexpected tool argument")
 		}
 		return mcp.NewToolResultText(path), nil
@@ -44,9 +59,16 @@ func TestMCPDispatch(t *testing.T) {
 	}))
 	t.Cleanup(target.Close)
 	guard := &MCPGuard{Engine: engine(t)}
+	var plugin schemas.MCPPlugin = guard
+	switch mode {
+	case "mask":
+		plugin = guard.WithMaskedResults()
+	case "block":
+		plugin = guard.WithBlockedResults()
+	}
 	client, err := bifrost.Init(context.Background(), schemas.BifrostConfig{
 		Account: account{target.URL}, Logger: bifrost.NewNoOpLogger(),
-		MCPPlugins: []schemas.MCPPlugin{guard},
+		MCPPlugins: []schemas.MCPPlugin{plugin},
 		MCPConfig: &schemas.MCPConfig{ClientConfigs: []*schemas.MCPClientConfig{{
 			ID: "local", Name: "local", ConnectionType: schemas.MCPConnectionTypeHTTP,
 			ConnectionString: schemas.NewSecretVar(target.URL + "/mcp"), AuthType: schemas.MCPAuthTypeNone,
@@ -60,16 +82,27 @@ func TestMCPDispatch(t *testing.T) {
 	client.ConnectConfiguredMCPClients(context.Background(), nil)
 	for _, route := range []string{"chat", "responses"} {
 		t.Run(route, func(t *testing.T) {
+			var released string
 			call := func(args string) *schemas.BifrostError {
+				released = ""
 				ctx := schemas.NewBifrostContext(context.Background(), time.Time{})
 				if route == "chat" {
-					_, e := client.ExecuteChatMCPTool(ctx, &schemas.ChatAssistantMessageToolCall{
+					msg, e := client.ExecuteChatMCPTool(ctx, &schemas.ChatAssistantMessageToolCall{
 						ID: schemas.Ptr("tool"), Type: schemas.Ptr("function"),
 						Function: schemas.ChatAssistantMessageToolCallFunction{Name: schemas.Ptr("local-read"), Arguments: args}})
+					if msg != nil {
+						if mode != "request" && msg.MCPResult(msg.Content) != nil {
+							t.Fatal("raw MCP result retained")
+						}
+						released = *msg.Content.ContentStr
+					}
 					return e
 				}
-				_, e := client.ExecuteResponsesMCPTool(ctx, &schemas.ResponsesToolMessage{
+				msg, e := client.ExecuteResponsesMCPTool(ctx, &schemas.ResponsesToolMessage{
 					CallID: schemas.Ptr("tool"), Name: schemas.Ptr("local-read"), Arguments: &args})
+				if msg != nil {
+					released = *msg.Output.ResponsesToolCallOutputStr
+				}
 				return e
 			}
 			snapshot := func() [3]int64 { return [3]int64{requests.Load(), received.Load(), calls.Load()} }
@@ -85,6 +118,27 @@ func TestMCPDispatch(t *testing.T) {
 			if e := call(`{"path":"DEMO-12345x"}`); e != nil || calls.Load() != before[2]+1 || received.Load() <= before[1] {
 				t.Fatalf("clean call failed %v %v -> %v", e, before, snapshot())
 			}
+			if released != "DEMO-12345x" {
+				t.Fatal("changed near miss")
+			}
+			if mode == "request" {
+				return
+			}
+			for _, path := range []string{"secret", "embedded", "failure"} {
+				prior := calls.Load()
+				e := call(`{"path":"` + path + `"}`)
+				if calls.Load() != prior+1 {
+					t.Fatal("unexpected retry or missing dispatch")
+				}
+				if path == "secret" && mode == "mask" && os.Getenv("STREAMREDACT_TEST_BACKEND") == "native" {
+					if e != nil || released != "found [REDACTED]" {
+						t.Fatalf("mask failed: %v %q", e, released)
+					}
+				} else if e == nil || e.StatusCode == nil || *e.StatusCode != 403 || released != "" || strings.Contains(e.Error.Message, "DEMO") {
+					t.Fatalf("expected sanitized failure for %s: %v %q", path, e, released)
+				}
+			}
+
 		})
 	}
 }
@@ -112,5 +166,28 @@ func TestMCPGuardShapes(t *testing.T) {
 	guard.Engine.Close()
 	if out, stop, _ := guard.PreMCPHook(ctx, valid); out != nil || stop == nil {
 		t.Fatal("closed engine allowed dispatch")
+	}
+}
+
+func TestMCPResultProjection(t *testing.T) {
+	ctx := schemas.NewBifrostContext(context.Background(), time.Time{})
+	guard := (&MCPGuard{Engine: engine(t)}).WithMaskedResults()
+	chat := &schemas.ChatMessage{Role: schemas.ChatMessageRoleTool, ChatToolMessage: &schemas.ChatToolMessage{ToolCallID: schemas.Ptr("call")}, Content: &schemas.ChatMessageContent{ContentStr: schemas.Ptr("clean")}}
+	raw := mcp.NewToolResultText("DEMO-123456")
+	chat.SetMCPResult(raw, chat.Content)
+	r := &schemas.BifrostMCPResponse{ChatMessage: chat, ExtraFields: schemas.BifrostMCPResponseExtraFields{MCPRequestType: schemas.MCPRequestTypeChatToolCall}}
+	out, blocked, err := guard.PostMCPHook(ctx, r, nil)
+	if err != nil || blocked != nil || out == nil || out.ChatMessage == nil || *out.ChatMessage.Content.ContentStr != "clean" || out.ChatMessage.MCPResult(out.ChatMessage.Content) != nil || chat.MCPResult(chat.Content) != raw {
+		t.Fatal("unsafe projection or mutated SDK input")
+	}
+	for _, bad := range []string{`{"note":"DEMO-123456"}`, `{"x":["DEMO-12345\u0036"]}`, "\xff"} {
+		chat.Content.ContentStr = &bad
+		if out, stop, e := guard.PostMCPHook(ctx, r, nil); out != nil || stop == nil || e != nil {
+			t.Fatal("unsupported output released")
+		}
+	}
+	chat.Content = &schemas.ChatMessageContent{ContentBlocks: []schemas.ChatContentBlock{{Type: schemas.ChatContentBlockTypeText, Text: schemas.Ptr("ok")}}}
+	if out, stop, _ := guard.PostMCPHook(ctx, r, nil); out != nil || stop == nil {
+		t.Fatal("non-string result released")
 	}
 }
