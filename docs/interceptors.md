@@ -50,3 +50,40 @@ Run `python -I integration/optional/test_interceptors.py` against the installed
 wheel. Four handler tests passed on Python 3.12, alongside four CPEX tests and
 eight live LiteLLM tests in separate environments. External SEP host
 interoperability remains unverified. See the [hook measurements](../benchmarks/mcp/README.md#decoded-hook-comparison).
+
+## Python SDK client
+
+Install the development checkout and the tested SDK with
+`python -m pip install ./bindings/python 'mcp==2.4.0'`.
+The SDK can enforce the policy inside the process that calls tools.
+This uses its client middleware API and requires no server extension.
+
+```python
+from mcp import Client
+from streamredact_adapter.interceptors import Interceptors
+
+hooks = Interceptors([r"DEMO-[0-9]{6}"])
+
+async def read(url, path):
+    async with Client(url, middleware=[hooks.middleware]) as client:
+        return await client.call_tool("read", {"path": path})
+```
+
+Keep the guard last so it sees the final outgoing arguments and the first
+incoming result. Leave caching off and avoid extensions or other layers
+that change messages after inspection. Use trusted tools and transports.
+Do not retry a denied call through an unguarded client. Non-tool messages
+including initialization, discovery and notifications pass through unchanged.
+
+For `tools/call`, a request denial raises `PermissionError` before dispatch.
+A dispatch exception becomes a generic error since its details may contain
+sensitive bytes. A result denial also raises `PermissionError`. Either can
+occur after a tool executes. Only text blocks with optional structured
+content are supported. The middleware does not cover progress events,
+input-required exchanges, SDK traces or server logs. Use this only with
+tools whose output schemas permit the replacement text.
+
+The [loopback test](../integration/optional/test_mcp_client.py) counts POSTs
+and body bytes after discovery, then mixes allowed, denied and masked calls
+on one client. It exercises the Python SDK over Streamable HTTP. Independent
+SEP-2624 extension negotiation remains unverified.
