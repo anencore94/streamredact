@@ -1,5 +1,6 @@
 // Package bifrostdlp implements a Bifrost core LLMPlugin for text Chat
-// Completions and opt-in Responses. Install last, after all trusted rewrites.
+// Completions and opt-in Responses, plus a separate MCPGuard for tool dispatch.
+// Install last, after all trusted rewrites.
 package bifrostdlp
 
 import (
@@ -65,9 +66,13 @@ func (p *Plugin) PreLLMHook(ctx *schemas.BifrostContext, req *schemas.BifrostReq
 }
 
 func deny() (*schemas.BifrostRequest, *schemas.LLMPluginShortCircuit, error) {
+	return nil, &schemas.LLMPluginShortCircuit{Error: blockedError()}, nil
+}
+
+func blockedError() *schemas.BifrostError {
 	status, fallback := 403, false
-	return nil, &schemas.LLMPluginShortCircuit{Error: &schemas.BifrostError{
+	return &schemas.BifrostError{
 		IsBifrostError: true, StatusCode: &status, AllowFallbacks: &fallback,
 		Error: &schemas.ErrorField{Message: dlp.ErrBlocked.Error()},
-	}}, nil
+	}
 }

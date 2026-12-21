@@ -119,6 +119,32 @@ limits. Otherwise a validated request uses the serialized inspection path.
 Both need a complete SDK request in memory. The Chat-only registration continues
 to reject Responses. The HTTP front proxy is configured separately.
 
+### Bifrost MCP tool execution
+
+In a development checkout, register the guard on the client that actually
+executes tools. Add it last in `MCPPlugins`, after trusted argument rewrites
+and before `bifrost.Init`. It can share the native or WASM engine with
+the LLM plugin. Keep that engine open until client shutdown.
+
+```go
+cfg.MCPPlugins = append(cfg.MCPPlugins, &bifrostdlp.MCPGuard{Engine: engine})
+```
+
+The [loopback test](../bindings/go/bifrost/mcp_test.go) uses Bifrost core
+v1.18.0 and an MCP Streamable HTTP server. Both `ExecuteChatMCPTool` and
+`ExecuteResponsesMCPTool` accept a clean near miss. A match in a decoded
+JSON key, escaped value, embedded JSON object or after 1 MiB of padding
+returns 403 with no additional tool-server requests or body bytes.
+Discovery traffic happens before the measurement.
+
+The guard checks the client and prefixed tool names independently, then
+inspects JSON object arguments. Send `{}` for no arguments. It rejects
+ambiguous or unsupported tool envelopes and inspection errors. This is a
+request blocker. Results, headers, resource and prompt operations pass
+through. The LLM plugin separately checks requests to the model. Keep
+other plugins and routing trusted, and apply separate checks to other
+dispatch paths and logs.
+
 ## kagent Go model
 
 For custom kagent Go builds using the ADK v2 model interface, add the base replacement and the model module.
