@@ -14,12 +14,12 @@ from streamredact_adapter.interceptors import Interceptors
 
 
 @contextmanager
-def service(middleware=None, extensions=None):
+def service(middleware=None, extensions=None, *, tool_name="read"):
     server = MCPServer("reader", middleware=middleware, extensions=extensions)
     calls = []
     posts = []
 
-    @server.tool()
+    @server.tool(name=tool_name)
     def read(path: str) -> str:
         """Read a synthetic file."""
         calls.append(path)

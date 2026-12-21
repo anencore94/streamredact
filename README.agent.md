@@ -19,6 +19,11 @@ check receives the request bytes. Test both placements with
 `python -I integration/optional/test_mcp_client.py` after installing the
 checkout, `mcp==2.4.0` and `uvicorn`.
 
+For an application that calls LiteLLM's MCP client helpers, use the
+[checkout adapter](docs/interceptors.md#litellm-mcp-client) with MCP 2.4.0.
+Run `python -I examples/mcp/litellm_tools.py` in the installed environment.
+Do not retry a failed tool result or forward the unguarded catalog.
+
 ## Choose the output contract first
 
 Place the filter where the application already has the field. Skip intermediate JSON encoding and parsing when the input is plain bytes or decoded text. Keep required protocol decoding and final serialization. [Compare filter placement](benchmarks/json-placement.md) before attributing a speedup to the matcher.
