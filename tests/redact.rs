@@ -1194,8 +1194,17 @@ fn staging_failures_are_terminal_and_large_spikes_are_released() {
 }
 
 #[test]
-fn fixed_width_markers_match_reference_across_batches_and_pushes() {
+fn optimized_markers_match_reference_across_batches_and_pushes() {
     for (patterns, sample) in [
+        (vec!["ab-", "b-a"], "ab-ab-ab-!AB-AB-"),
+        (
+            vec![r"\bID00-[0-9]{4,8}\b", r"\bID01-[0-9]{4,8}\b"],
+            " ID00-123 id01-1234 ID00-12345678 ID00-123456789 XID01-1234 ",
+        ),
+        (
+            vec![r"\bID-[0-9]{2,5}[A-C]\b"],
+            " id-09a ID-12345C ID-123456C ID-01D ",
+        ),
         (vec!["DEMO-[0-9]{6}"], "demo-123456DEMO-654321.DEMO-12345x"),
         (vec!["a[ab]a", "b[ab]b"], "aaaaabbb#aaabbb!"),
         (vec![r"\bZ[0-9]{3}Q\b"], " Z123Q Z000Qx.YZ123Q "),

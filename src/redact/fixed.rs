@@ -400,6 +400,18 @@ impl Fixed {
         covered: usize,
         out: &mut W,
     ) -> io::Result<usize> {
+        self.emit_with(data, from, stop, covered, out, |_| Ok(()))
+    }
+
+    pub(super) fn emit_with<W: Write + ?Sized>(
+        &self,
+        data: &[u8],
+        from: usize,
+        stop: usize,
+        covered: usize,
+        out: &mut W,
+        mut marker: impl FnMut(&mut W) -> io::Result<()>,
+    ) -> io::Result<usize> {
         let width = self.prefix + self.min_digits + usize::from(self.check_letters != 0);
         let limit = stop.min((data.len() + 1).saturating_sub(width));
         let mut keep = from + covered;
@@ -407,6 +419,9 @@ impl Fixed {
             if let Some(end) = self.match_end(data, start) {
                 if keep < start {
                     out.write_all(&data[keep..start])?;
+                }
+                if keep <= start {
+                    marker(out)?;
                 }
                 keep = keep.max(end);
             }
