@@ -22,7 +22,10 @@ checkout, `mcp==2.4.0` and `uvicorn`.
 For an application that calls LiteLLM's MCP client helpers, use the
 [checkout adapter](docs/interceptors.md#litellm-mcp-client) with MCP 2.4.0.
 Run `python -I examples/mcp/litellm_tools.py` in the installed environment.
-Do not retry a failed tool result or forward the unguarded catalog.
+For [Responses](docs/interceptors.md#openai-responses-and-mcp), call
+`load_response_tools` for discovery and `call_response_tool` with the
+completed turn, authorized `call_id` and `expected_name`. Never dispatch
+a delta. Do not retry a failed tool result or forward the unguarded catalog.
 
 ## Choose the output contract first
 

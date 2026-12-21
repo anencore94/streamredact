@@ -44,6 +44,18 @@ async def main():
             raise AssertionError("unexpected execution or unmasked result")
         print(result.content[0].text)
 
+        definitions = await guard.load_response_tools(session)
+        if definitions[0]["name"] != name:
+            raise AssertionError("unexpected Responses catalog")
+        call = {"type": "function_call", "call_id": "call_demo", "name": name,
+                "arguments": '{"query":"public"}', "status": "completed"}
+        response = {"object": "response", "status": "completed", "output": [call]}
+        result = await guard.call_response_tool(
+            session, response, call_id="call_demo", expected_name="lookup")
+        if executed != ["DEMO-12345X", "public"] or result.content[0].text != "found [REDACTED]":
+            raise AssertionError("unexpected Responses dispatch or result")
+        print("Responses", call["call_id"], result.content[0].text)
+
 
 if __name__ == "__main__":
     asyncio.run(main())

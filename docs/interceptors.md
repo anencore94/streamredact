@@ -236,6 +236,56 @@ at the tool server. The synthetic provider returned a function call, the
 tool ran once and the next Chat request carried the masked text. A separate
 in-process server exercised pagination, duplicate names and repeated cursors.
 
+## OpenAI Responses and MCP
+
+Use the [same checkout and local demo](#litellm-mcp-client) for a
+Responses client. LiteLLM converts the checked catalog into flat function
+definitions. The application selects and authorizes one call, including
+its arguments, against a trusted session. Pass the approved tool name
+from your routing policy and the matching `call_id`. The output item's
+`id` identifies a different object.
+
+```python
+from streamredact_adapter.litellm_mcp import LiteLLMTools
+from streamredact_adapter.responses import completed_response_async
+
+guard = LiteLLMTools([r"DEMO-[0-9]{6}"])
+
+async def run_lookup(session, client, prompt, authorize):
+    tools = await guard.load_response_tools(session)
+    events = await client.responses.create(
+        model="demo", input=prompt, tools=tools, stream=True,
+    )
+    async with events:
+        turn = await completed_response_async(events)
+    call_id = authorize(turn, "lookup")  # Raise on missing or disallowed arguments.
+    result = await guard.call_response_tool(
+        session, turn, call_id=call_id, expected_name="lookup",
+    )
+    if len(result.content) != 1 or result.content[0].type != "text":
+        raise ValueError("Expected a single text block")
+    return {"type": "function_call_output", "call_id": call_id,
+            "output": result.content[0].text}
+```
+
+For a non-streaming call, pass the completed response directly. For a
+synchronous stream, use `completed_response(events)` inside its context
+manager. The adapter accepts an SDK response or a decoded dictionary.
+It checks completion of the turn and the selected function, unique call
+IDs, the expected name and the argument policy. A missing completion
+status, namespace, program caller or asynchronous function request can
+make routing ambiguous. This adapter supports only completed, direct,
+unnamespaced function calls without an asynchronous execution flag.
+
+Other output items are never executed. Authorize each additional call
+separately and track executed IDs in the host across retries. An error
+while checking a result can occur after execution. Withhold it and avoid
+replaying the call. Keep the model guard on the next turn, including
+any history you resend. The [loopback test](../integration/optional/test_litellm_clients.py)
+exercises both response modes through LiteLLM, the OpenAI SDK and an
+HTTP MCP server. It checks zero additional tool POSTs or provider
+bytes on a rejected dispatch and verifies the masked follow-up request.
+
 ## Joined text blocks
 
 If a host appends text blocks with no delimiter, enable

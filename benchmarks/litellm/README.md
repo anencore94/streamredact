@@ -472,3 +472,32 @@ probe costs extra work. Four-thread dense near-miss p50 rose from 717 to
 835 µs. At one thread orjson with the same guard still wins that case
 (369 versus 625 µs), floats and nested objects. The [HTTP checks](../../integration/optional/test_litellm_clients.py)
 verify denials at the tool and provider boundaries separately from timing.
+
+## Responses call selection
+
+A caller may authorize one function in a turn containing many calls.
+The checkout [Responses adapter](../../docs/interceptors.md#openai-responses-and-mcp)
+reads routing fields directly from SDK objects. To isolate the cost of
+turning every item into a dictionary, run both modes on the same wheel.
+
+```sh
+python -I benchmarks/litellm/mcp_arguments.py --responses dump
+python -I benchmarks/litellm/mcp_arguments.py --responses direct
+```
+
+The [harness](mcp_arguments.py) constructs an OpenAI Python 3.74.1 Response
+before timing. The authorized call comes last, following zero or 31
+unselected calls to a different tool. The [dump control](response-dump.csv)
+first invokes `model_dump(mode="python")` inside the timed region.
+The [direct path](response-direct.csv) receives the original SDK object.
+Both run the same guard, LiteLLM converter, counting tool and result
+inspection. Neither measurement includes HTTP or model inference.
+
+Using the M2 configuration above, the two arms agreed on all 14,400 timed
+decisions per arm, with zero unselected or denied calls executed. With
+32 output items and one worker, clean 256 B p50 went from 40.56 to
+19.58 µs. Clean 1 MiB p50 went from 169.54 to 138.21 µs. The direct
+path had higher throughput in 70/72 cases. The two losses were both
+four-worker, single-item, 1 MiB cases. Late escaped denial went from
+11,583 to 11,516 calls/s and repeated newlines from 9,795 to 9,757.
+These are single-run measurements with 200 samples per case.
