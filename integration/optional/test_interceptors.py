@@ -60,6 +60,18 @@ class InterceptorTests(unittest.TestCase):
                          result("[REDACTED]", " and ", "DEMO-12345x"))
         self.assertEqual(safe["content"][0]["text"], "DEMO-123456")
 
+    def test_complete_field_matches_streaming_scanner_and_marker(self):
+        scanner = Interceptors([r"\bDEMO-[0-9]{6}\b", "abcd", "cdef", "ab"]).tools.policy.scanner
+        for width in (0, 244, 245, 246, 255, 256, 257, 16378, 32760, 1048576):
+            for suffix in (b"", b" DEMO-123456", b" DEMO-123456x", b"abcdefab", b"DEMO-123456"):
+                raw = b"x" * width + suffix
+                parts = [raw[:-3], raw[-3:]]
+                hit = scanner.scan_chunks(parts)
+                self.assertEqual(scanner.scan_chunks([raw]), hit)
+                stream = scanner.redactor(replacement=b"[REDACTED]")
+                expected = b"".join(stream.push(chunk) for chunk in parts) + stream.finish()
+                self.assertEqual(scanner._mask_tool(raw), expected if hit else None)
+
     def test_atomic_result(self):
         raw = {"content": [{"type": "text", "text": "한글 DEMO-123456"}],
                "structuredContent": {"rows": ["DEMO-123456"]}, "_meta": {"copy": "DEMO-123456"}}

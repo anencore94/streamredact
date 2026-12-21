@@ -171,7 +171,38 @@ impl Scanner {
         })
     }
 
+    /// Fuse the clean check, replacement and tail for a complete MCP field.
+    /// The host still checks the released bytes and any embedded JSON.
+    fn _mask_tool(&self, py: Python<'_>, data: &Bound<'_, PyBytes>) -> PyResult<Option<Vec<u8>>> {
+        let raw = data.as_bytes();
+        let run = || -> PyResult<Option<Vec<u8>>> {
+            if self.0.first_match(raw).is_none() {
+                return Ok(None);
+            }
+            let mut out = Vec::with_capacity(raw.len());
+            let mut stream = self.0.replacer_shared(b"[REDACTED]");
+            stream.push(raw, &mut out)?;
+            stream.finish(&mut out)?;
+            Ok(Some(out))
+        };
+        // Avoid a thread handoff for small blocks and metadata.
+        if raw.len() <= 256 {
+            run()
+        } else {
+            py.detach(run)
+        }
+    }
+
     fn scan_chunks(&self, py: Python<'_>, chunks: Vec<Bound<'_, PyBytes>>) -> Option<HitTuple> {
+        if let [field] = chunks.as_slice() {
+            let raw = field.as_bytes();
+            let run = || self.0.first_match(raw).map(hit_tuple);
+            return if raw.len() <= 256 {
+                run()
+            } else {
+                py.detach(run)
+            };
+        }
         inspect_chunks(py, ActiveScan::Rules(self.0.scan()), chunks)
     }
 }
