@@ -342,3 +342,44 @@ the decoder. Mixed integer and literal Unicode inputs still use Python.
 Four-thread integer p99 rose from 3.55 to 6.11 ms. Tails are sensitive
 to scheduling with only 200 samples. See the [HTTP integration tests](../../integration/optional/test_litellm_clients.py)
 for checks at the wire boundary.
+
+## Repeated JSON escapes
+
+For 60 LiteLLM calls with approximately 1 MiB of newline escapes each,
+cProfile attributed 52 of 57 ms to the native argument decoder. After
+batching identical escapes it attributed 7 of 12 ms to that function.
+The decoder probes only the first escape of a string with at least
+384 bytes remaining in the input. It checks that each 96-byte block
+repeats the same validated scalar. A different escape, a partial block
+or an invalid suffix still goes through ordinary validation.
+
+Repeat the [argument workload](mcp_arguments.py) above with the wheel at
+`d3864ab` and the candidate. Separately run
+`python -I benchmarks/litellm/result_threads.py native` on each wheel and
+`python -I benchmarks/litellm/result_threads.py orjson-regex` for the
+[decoded field workload](result_threads.py). Each thread alternates a
+match and a near miss, with 20,000 calls at 256 B and 120 at 1 MiB.
+Only this second workload compares with orjson 3.13.0 and regex 2026.12.19.
+It uses valid documents with unique keys and excludes network and gateway
+processing. The two workloads use different input distributions.
+
+| Workload | Baseline | Candidate | orjson + regex |
+| --- | --- | --- | --- |
+| MCP dispatch | [CSV](runs-dispatch-before.csv) | [CSV](runs-dispatch-after.csv) | — |
+| Decoded fields | [CSV](runs-fields-before.csv) | [CSV](runs-fields-after.csv) | [CSV](runs-fields-orjson.csv) |
+
+On the same M2, single-thread 1 MiB dispatch p50 fell from 926 to 160 µs
+for repeated newlines and from 405 to 113 µs for repeated escaped ASCII.
+The clean median stayed at 127 µs. Dispatch throughput rose in 23/36
+cases. Dense escaped matches slowed from 542 to 578 µs, the only
+throughput loss over 5% in this pair. A separate run overlapping local
+gateway tests also showed lower throughput for several four-thread cases.
+
+Decoded field throughput exceeded orjson + regex in 36/36 cases
+and exceeded the previous wheel in 16/36. Four-thread 1 MiB repeated
+surrogate pairs reached 37,590 checks/s versus 9,541 previously and
+2,300 for orjson + regex. Alternating Korean escapes took 526 µs versus
+507 µs previously on one thread. All measured decisions agreed with
+the fixtures and denied calls never reached the in-memory tool. The
+[loopback test](../../integration/optional/test_litellm_clients.py) checks
+for zero additional tool POSTs and provider bytes on rejected tails.

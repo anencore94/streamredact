@@ -16,6 +16,37 @@ pub(super) fn whitespace(mut s: &str) -> &str {
     s.trim_start_matches([' ', '\t', '\n', '\r'])
 }
 
+const ESCAPE_BLOCK: usize = 96; // divisible by 2, 6 and 12
+
+// Validate the first escape. A block equal to itself
+// shifted by that escape's byte width consists of copies of the same
+// complete scalar, including both halves of a surrogate pair.
+#[inline(never)]
+fn escape_run<'a>(input: &'a str, buf: &mut String) -> Option<&'a str> {
+    let (ch, width) = if let Some(digits) = input.strip_prefix(r"\u") {
+        let (ch, tail) = unicode_escape(digits)?;
+        (ch, input.len() - tail.len())
+    } else {
+        (short_escape(*input.as_bytes().get(1)?)?, 2)
+    };
+    let bytes = input.as_bytes();
+    if bytes.len() < ESCAPE_BLOCK || bytes[..width] != bytes[width..2 * width] {
+        return None;
+    }
+    if bytes[width..ESCAPE_BLOCK] != bytes[..ESCAPE_BLOCK - width] {
+        return None;
+    }
+    let mut end = ESCAPE_BLOCK;
+    while bytes[end..].starts_with(&bytes[..ESCAPE_BLOCK]) {
+        end += ESCAPE_BLOCK;
+    }
+    let unit = ch.encode_utf8(&mut [0; 4]).repeat(ESCAPE_BLOCK / width);
+    for _ in 0..end / ESCAPE_BLOCK {
+        buf.push_str(&unit);
+    }
+    Some(&input[end..])
+}
+
 fn string(input: &str) -> Option<(Cow<'_, str>, &str)> {
     let mut s = input.strip_prefix('"')?;
     let mut decoded: Option<String> = None;
@@ -41,14 +72,26 @@ fn string(input: &str) -> Option<(Cow<'_, str>, &str)> {
             };
             return Some((text, tail));
         }
-        let buf = decoded.get_or_insert_with(|| {
-            // Reserve through the next quote, not the entire remaining object.
-            let tail = memchr::memchr(b'"', rest.as_bytes()).unwrap_or(rest.len());
-            String::with_capacity(span.len() + tail)
-        });
-        buf.push_str(span);
-        // Consume adjacent escapes without restarting the delimiter search.
         s = rest;
+        let buf = match &mut decoded {
+            Some(buf) => {
+                buf.push_str(span);
+                buf
+            }
+            None => {
+                // Reserve through the next quote, not the entire remaining object.
+                let tail = memchr::memchr(b'"', rest.as_bytes()).unwrap_or(rest.len());
+                let mut buf = String::with_capacity(span.len() + tail);
+                buf.push_str(span);
+                // Probe only the first escape of large strings. Keep the
+                // inner loop for mixed escapes and logs free of run checks.
+                if rest.len() >= 4 * ESCAPE_BLOCK {
+                    s = escape_run(rest, &mut buf).unwrap_or(rest);
+                }
+                decoded.insert(buf)
+            }
+        };
+        // Consume adjacent escapes without restarting the delimiter search.
         while let Some(code) = s.strip_prefix('\\') {
             if let Some(digits) = code.strip_prefix('u') {
                 let (ch, tail) = unicode_escape(digits)?;
@@ -212,6 +255,50 @@ pub(crate) fn result_fields(input: &str) -> Option<Vec<Cow<'_, str>>> {
 #[cfg(test)]
 mod tests {
     use super::{fields, result_fields};
+
+    #[test]
+    fn escape_runs_preserve_boundaries_and_validate_the_tail() {
+        for (unit, decoded) in [
+            (r"\n", "\n"),
+            (r"\t", "\t"),
+            (r"\b", "\x08"),
+            (r"\r", "\r"),
+            (r"\f", "\x0c"),
+            (r"\/", "/"),
+            (r"\\", "\\"),
+            (r#"\""#, "\""),
+            (r"\u0000", "\0"),
+            (r"\u00E9", "é"),
+            (r"\ud55C", "한"),
+            (r"\uD83D\uDE00", "😀"),
+        ] {
+            let n = super::ESCAPE_BLOCK / unit.len();
+            for count in [
+                1,
+                n - 1,
+                n,
+                n + 1,
+                2 * n - 1,
+                2 * n,
+                2 * n + 1,
+                4 * n - 1,
+                4 * n,
+                4 * n + 1,
+                3000,
+            ] {
+                let text = unit.repeat(count);
+                let body = format!(r#"{{"a":"前{text}\u0041끝"}}"#);
+                let expected = format!("前{}A끝", decoded.repeat(count));
+                assert_eq!(fields(&body).unwrap()[1], expected);
+                assert_eq!(super::string_object(&body).unwrap()[1], expected);
+                for invalid in [r"\q", r"\ud800", r"\uDC00", "\x1f", "\\한"] {
+                    let bad = format!(r#"{{"a":"{text}{invalid}{text}"}}"#);
+                    assert!(fields(&bad).is_none());
+                    assert!(super::string_object(&bad).is_none());
+                }
+            }
+        }
+    }
 
     #[test]
     fn padded_json_only_skips_json_whitespace() {
