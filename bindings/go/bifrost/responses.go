@@ -137,7 +137,8 @@ func projectText(v *sdk.View, key string, text *string, blocks []schemas.Respons
 
 // Check the concatenation as well as the individual fields. The pinned
 // OpenAI adapter also flattens tool output blocks with newline separators.
-// Reuse one bounded buffer for both readings, including embedded JSON.
+// Borrow long plain strings directly. Keep one bounded scratch buffer for
+// short parts and for decoding JSON across fragment boundaries.
 func inspectJoined(ctx context.Context, e *dlp.Engine, blocks []schemas.ResponsesMessageContentBlock, output bool) error {
 	if len(blocks) < 2 {
 		return nil
@@ -151,6 +152,20 @@ func inspectJoined(ctx context.Context, e *dlp.Engine, blocks []schemas.Response
 			return dlp.ErrInvalid
 		}
 		size += len(*blocks[i].Text)
+	}
+	if size >= 64<<10 && len(blocks) <= 16 && !couldBeJSON(blocks) {
+		var chunks [31][]byte
+		for i := range blocks {
+			chunks[i] = sdk.Bytes(*blocks[i].Text)
+		}
+		if err := scanParts(ctx, e, chunks[:len(blocks)]...); err != nil || !output {
+			return err
+		}
+		for i := len(blocks) - 1; i > 0; i-- {
+			chunks[2*i] = chunks[i]
+			chunks[2*i-1] = sdk.Bytes("\n")
+		}
+		return scanParts(ctx, e, chunks[:2*len(blocks)-1]...)
 	}
 	data := make([]byte, 0, size)
 	for i := range blocks {
@@ -169,13 +184,30 @@ func inspectJoined(ctx context.Context, e *dlp.Engine, blocks []schemas.Response
 	return inspectText(ctx, e, data)
 }
 
-func inspectText(ctx context.Context, e *dlp.Engine, data []byte) error {
-	hit, err := e.ScanChunks(ctx, data)
+func couldBeJSON(blocks []schemas.ResponsesMessageContentBlock) bool {
+	for i := range blocks {
+		t := strings.TrimSpace(*blocks[i].Text)
+		if len(t) > 0 {
+			return t[0] == '{' || t[0] == '['
+		}
+	}
+	return false
+}
+
+func scanParts(ctx context.Context, e *dlp.Engine, chunks ...[]byte) error {
+	hit, err := e.ScanChunks(ctx, chunks...)
 	if err != nil {
 		return err
 	}
 	if hit != nil {
 		return dlp.ErrBlocked
+	}
+	return nil
+}
+
+func inspectText(ctx context.Context, e *dlp.Engine, data []byte) error {
+	if err := scanParts(ctx, e, data); err != nil {
+		return err
 	}
 	trimmed := bytes.TrimSpace(data)
 	if len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[') && json.Valid(trimmed) {
