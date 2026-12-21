@@ -151,3 +151,36 @@ replacement and measured 6.6% slower. The 256-byte control also increased
 from 5.17 to 5.38 µs. The CPython control is case-sensitive and uses only
 uppercase fixtures. Treat it as a timing reference for these bytes. It does
 not implement the hook's complete policy.
+
+## Bounded decimal identifiers
+
+[Before](decimal-before.csv) · [After and CPython](decimal-after.csv) · [Script](decimal.py)
+
+Run `python -I benchmarks/mcp/decimal.py --native-only` with a release
+wheel built at 405edbc. Install the candidate wheel and repeat without
+`--native-only`. This measures one decoded plain-text field in the MCP
+adapter. It excludes network, JSON parsing of the envelope and tool dispatch.
+
+Each 256-byte unit contains zero, one or eight identifiers, plus near misses
+for length, boundaries and unconfigured prefixes. One or sixteen prefixes
+accept 4–8 digits. Both implementations use ASCII case folding, check for
+a hit before masking, insert the same marker and check the transformed field
+for residual matches. The script checks each output against independently
+assembled text. Its nonoverlapping identifiers avoid differences between
+overlap semantics. The Python reference covers only this plain-text policy.
+
+Each row runs in a fresh process on Apple M2, CPython 3.12.11. After five
+warmups, 100 calls provide wall-time percentiles and mean process CPU time.
+Peak RSS includes the interpreter, imports, policy, input and expected text.
+One run per row does not establish a reliable ranking for small differences.
+
+| 1 MiB, 32 matches per KiB | Before p50 µs | After p50 µs | After p99 µs | Python re p50 µs |
+| --- | ---: | ---: | ---: | ---: |
+| 1 rule | 3305.29 | 1151.96 | 1327.79 | 13408.46 |
+| 16 rules | 4476.94 | 1516.02 | 1626.50 | 17514.69 |
+
+Reusing the literal and decimal matcher reduced median time in 11 of 18
+cases. All eight 64 KiB and 1 MiB cases with matches improved. Five clean
+cases and two 256-byte single-hit cases were slower. The candidate beat
+Python re in 15 of 18 rows and lost three 256-byte cases. In the dense
+16-rule 1 MiB case it used 32,688 KiB peak RSS versus 24,672 KiB for re.

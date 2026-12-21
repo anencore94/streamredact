@@ -677,7 +677,7 @@ pub struct Replacer {
 
 impl Policy {
     /// Use a fixed marker instead of deleting matches. For deletion use
-    /// [Self::redactor]. Eligible fixed-width regexes share the column matcher.
+    /// [Self::redactor]. Literal, decimal and column plans reuse the deletion matcher.
     pub fn replacer_shared(self: &std::sync::Arc<Self>, marker: &[u8]) -> Replacer {
         Replacer {
             policy: self.clone(),
@@ -740,24 +740,25 @@ impl Replacer {
         Ok(self.groups)
     }
 
-    fn emit(&mut self, stop: usize, out: &mut (impl Write + ?Sized)) -> io::Result<()> {
+    fn emit<W: Write + ?Sized>(&mut self, stop: usize, out: &mut W) -> io::Result<()> {
         if self.failed {
             return Err(io::Error::other("replacement stream failed"));
         }
         self.failed = true;
-        if let Some(columns) = &self.policy.columns {
-            self.covered = columns.emit_with(
-                &self.buffer,
-                self.context,
-                stop,
-                self.covered,
-                out,
-                |sink| {
-                    sink.write_all(&self.marker)?;
-                    self.groups = self.groups.saturating_add(1);
-                    Ok(())
-                },
-            )?;
+        let marker = |sink: &mut W| {
+            sink.write_all(&self.marker)?;
+            self.groups = self.groups.saturating_add(1);
+            Ok(())
+        };
+        let pending = if let Some(fixed) = &self.policy.fixed {
+            Some(fixed.emit_with(&self.buffer, self.context, stop, self.covered, out, marker)?)
+        } else if let Some(columns) = &self.policy.columns {
+            Some(columns.emit_with(&self.buffer, self.context, stop, self.covered, out, marker)?)
+        } else {
+            None
+        };
+        if let Some(covered) = pending {
+            self.covered = covered;
             self.failed = false;
             return Ok(());
         }
