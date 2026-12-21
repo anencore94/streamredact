@@ -26,7 +26,7 @@ func Container(data []byte) []byte {
 	default:
 		return nil
 	}
-	if text, ok := singleString(b); ok {
+	if _, text, ok := singleString(b); ok {
 		if hasControl(text) {
 			return nil
 		}
@@ -40,27 +40,29 @@ func Container(data []byte) []byte {
 
 // Recognize only compact ["text"] and {"key":"text"} with no escapes.
 // Bound the key lookup so other shapes quickly reach encoding/json.
-func singleString(b []byte) ([]byte, bool) {
+func singleString(b []byte) (key, text []byte, ok bool) {
 	if len(b) < 4096 || b[1] != '"' || b[len(b)-2] != '"' {
-		return nil, false
+		return nil, nil, false
 	}
 	start := 2
-	if b[0] == '{' {
+	if b[0] == '{' && b[len(b)-1] == '}' {
 		n := bytes.IndexByte(b[2:258], '"')
 		if n < 0 || b[2+n+1] != ':' || b[2+n+2] != '"' {
-			return nil, false
+			return nil, nil, false
 		}
-		key := b[2 : 2+n]
+		key = b[2 : 2+n]
 		if bytes.IndexByte(key, '\\') >= 0 || hasControl(key) {
-			return nil, false
+			return nil, nil, false
 		}
 		start = 2 + n + 3
+	} else if b[0] != '[' || b[len(b)-1] != ']' {
+		return nil, nil, false
 	}
-	text := b[start : len(b)-2]
+	text = b[start : len(b)-2]
 	if bytes.IndexByte(text, '"') >= 0 || bytes.IndexByte(text, '\\') >= 0 {
-		return nil, false
+		return nil, nil, false
 	}
-	return text, true
+	return key, text, true
 }
 
 // A byte below 0x20 sets its high bit on subtraction. Ignore bytes whose

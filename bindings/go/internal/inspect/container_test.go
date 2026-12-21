@@ -2,6 +2,7 @@ package inspect
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"testing"
 )
@@ -58,4 +59,22 @@ func FuzzValidContainer(f *testing.F) {
 			checkContainer(t, []byte(p+string(padding)+string(data)+end))
 		}
 	})
+}
+
+func TestPlainContainerScansEveryField(t *testing.T) {
+	payload := bytes.Repeat([]byte("x"), 65536)
+	for _, key := range []string{"", "field"} {
+		raw := []byte(`{"` + key + `":"` + string(payload) + `"}`)
+		expected := [][]byte{raw, []byte(key), payload}
+		s := State{Context: context.Background(), Decode: NewTokens, Bytes: len(raw), Values: 2, Scan: func(b []byte) error {
+			if len(expected) == 0 || !bytes.Equal(b, expected[0]) {
+				t.Fatalf("unexpected scan of %d bytes", len(b))
+			}
+			expected = expected[1:]
+			return nil
+		}}
+		if err := s.String(raw, 0); err != nil || len(expected) != 0 || s.Bytes != 0 || s.Values != 0 {
+			t.Fatalf("unexpected error %v, remaining %d scans, %d bytes, %d values", err, len(expected), s.Bytes, s.Values)
+		}
+	}
 }

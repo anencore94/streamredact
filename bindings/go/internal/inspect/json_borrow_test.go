@@ -27,3 +27,32 @@ func TestJSONBorrowedStorage(t *testing.T) {
 		}
 	}
 }
+
+func TestSingleStringTokenParity(t *testing.T) {
+	payload := string(bytes.Repeat([]byte("한글🙂 "), 1024))
+	for _, raw := range []string{`["` + payload + `"]`, `{"":"` + payload + `"}`, `{"x":"` + payload + `"}`} {
+		doc := []byte(raw)
+		got, want := NewTokens(doc), CompatTokens(doc)
+		if _, ok := got.(*stringTokens); !ok {
+			t.Fatal("unexpected general decoder")
+		}
+		for i := 0; i < 6; i++ {
+			k, a, err := got.next()
+			wk, b, we := want.next()
+			if k != wk || err != we || !bytes.Equal(a, b) {
+				t.Fatalf("token %d parity", i)
+			}
+			if err != nil {
+				break
+			}
+			if k != '}' && k != ']' && got.more() != want.more() {
+				t.Fatalf("more at token %d", i)
+			}
+		}
+	}
+	for _, raw := range []string{`{"x":"` + payload + `"]`, `["` + payload + "\n" + `"]`, `["` + payload + `\u0036"]`, `x"` + payload + `"]`} {
+		if _, ok := NewTokens([]byte(raw)).(*stringTokens); ok {
+			t.Fatal("invalid shortcut")
+		}
+	}
+}

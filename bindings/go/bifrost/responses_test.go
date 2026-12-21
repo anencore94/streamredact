@@ -159,6 +159,10 @@ func TestResponsesCore(t *testing.T) {
 			history(clean, strings.Repeat("x", 1<<20)+"DEMO-123456"),
 			history("{", "public"),
 			history(clean, `{"nested":{"DEMO-123456":1}}`),
+			// Only decoded keys or values match these escaped IDs.
+			history(clean, `{"DEMO-12345\u0036":"`+strings.Repeat("x", 1<<20)+`"}`),
+			partHistory(parts("ok"), parts(`{"k":"DEMO-12345\u0036`+strings.Repeat("x", 1<<20), `"}`)),
+			partHistory(parts("ok"), parts(`{"k":"`+strings.Repeat("x", 1<<20)+`DEMO-12345\u00`, `36"}`)),
 		} {
 			before, count := received.Load(), calls.Load()
 			ctx, cancel := schemas.NewBifrostContextWithTimeout(context.Background(), 10*time.Second)
