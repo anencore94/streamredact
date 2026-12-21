@@ -297,6 +297,27 @@ def tool_arguments(route, reply, stream):
 
 
 class ToolCases:
+    def test_plain_and_structured_result_text(self):
+        for route, (path, _) in ROUTES.items():
+            text = "before PROJECT-ORION after"
+            kind = "input_text" if route == "responses" else "text"
+            for payload in (text, [{"type": kind, "text": text}]):
+                for stream in (False, True):
+                    data = json.loads(transcript("anthropic" if route == "messages" else route, payload))
+                    data.update(model="demo", stream=stream)
+                    with self.subTest(route=route, stream=stream, payload=payload):
+                        before = self.provider.snapshot()
+                        status, reply = call(self.port, path, data)
+                        if self.mask_results:
+                            self.assertEqual(status, 200, reply[:250])
+                            self.assertEqual(self.provider.snapshot()[2], before[2] + 1)
+                            sent = json.dumps(self.provider.bodies[-1][1])
+                            self.assertNotIn("PROJECT-ORION", sent)
+                            self.assertIn("before [REDACTED:pattern/0] after", sent)
+                        else:
+                            self.assertEqual(self.provider.snapshot(), before)
+                            self.assertEqual(status, 400, reply[:250])
+
     def test_decoded_tool_result(self):
         for route, (path, _) in ROUTES.items():
             for stream in (False, True):
@@ -405,6 +426,8 @@ class ToolCases:
 
 
 class BlockMode(ToolCases, unittest.TestCase):
+    mask_results = False
+
     @classmethod
     def setUpClass(cls):
         context = proxy({"dlp_presets": ["secrets", "pii-kr"], "dlp_patterns": [r"\bPROJECT-ORION\b"]})
@@ -523,6 +546,8 @@ class BlockMode(ToolCases, unittest.TestCase):
 
 
 class MaskMode(ToolCases, unittest.TestCase):
+    mask_results = True
+
     @classmethod
     def setUpClass(cls):
         context = proxy({"dlp_presets": ["secrets"], "dlp_patterns": [r"\bPROJECT-ORION\b"], "dlp_action": "mask"})
