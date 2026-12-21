@@ -19,6 +19,52 @@ from test_litellm_unified import MASTER_KEY, proxy, transcript  # noqa: E402
 
 
 class MCPDiscovery(unittest.IsolatedAsyncioTestCase):
+    async def test_argument_types_and_strict_fallback(self):
+        from mcp.types import CallToolResult, TextContent
+        from streamredact_adapter.litellm_mcp import LiteLLMTools
+        from streamredact_native.streamredact_native import _tool_string_object
+
+        calls = []
+
+        class Session:
+            async def call_tool(self, name, arguments):
+                calls.append(arguments)
+                return CallToolResult(content=[TextContent(type="text", text="ok")])
+
+        guard = LiteLLMTools([r"DEMO-[0-9]{6}"])
+
+        async def dispatch(raw):
+            return await guard.call_openai_tool(Session(), {
+                "type": "function", "function": {"name": "read", "arguments": raw},
+            })
+
+        for count in (0, 1, 16, 17):
+            obj = {f"k{j}": "🙂\0\n한\\\"" * (j + 1) for j in range(count)}
+            raw = json.dumps(obj)
+            self.assertEqual(_tool_string_object(raw), obj if count <= 16 else None)
+            await dispatch(raw)
+            self.assertEqual(list(calls[-1].items()), list(obj.items()))
+
+        for raw in (r'{"k":["1",2,false,null],"x":"ok"}', r'{"k":{"s":"x"},"z":"0"}',
+                    r'{"k":"first","count":1}', r'{"k":-0.125,"v":true,"other":"tail"}'):
+            self.assertIsNone(_tool_string_object(raw))
+            await dispatch(raw)
+            self.assertEqual(json.dumps(calls[-1]), json.dumps(json.loads(raw)))
+
+        before = len(calls)
+        for raw in (r'{"a":"x","\u0061":"y"}', '{"k":"\x01"}', r'{"a":"ok"}[]',
+                    r'{"a":"\ud800"}', r'{"a":"bad\q"}', r'{"a":"x",}'):
+            self.assertIsNone(_tool_string_object(raw))
+            with self.assertRaisesRegex(PermissionError, "^Tool request denied$"):
+                await dispatch(raw)
+        for prefix in ("x" * (1 << 20), " " * (1 << 20)):
+            with self.assertRaisesRegex(PermissionError, "^Tool request denied$"):
+                await dispatch('{"k":"' + prefix + r'DEMO-12345\u0036"}')
+        embedded = " " * (1 << 20) + r'{"value":"DEMO-12345\u0036"}'
+        with self.assertRaisesRegex(PermissionError, "^Tool request denied$"):
+            await dispatch(json.dumps({"k": embedded}))
+        self.assertEqual(len(calls), before)
+
     async def test_cancellation_is_not_retried_or_treated_as_a_policy_error(self):
         from streamredact_adapter.litellm_mcp import LiteLLMTools
 

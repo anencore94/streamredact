@@ -1,0 +1,106 @@
+"""Time the installed MCP wrapper through LiteLLM's real OpenAI call converter."""
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
+import csv
+import json
+import math
+import os
+import resource
+import statistics
+import sys
+import threading
+import time
+
+from mcp.types import CallToolResult, TextContent
+from streamredact_adapter.litellm_mcp import LiteLLMTools
+
+RESULT = CallToolResult(content=[TextContent(type="text", text="ok")])
+SAMPLES = 200
+
+
+def fixture(size, kind):
+    unit = {"escapes": r"\u0078", "newlines": r"\n", "unicode": "한"}.get(kind, "x")
+    suffix = {"late": r"DEMO-12345\u0036", "early": "DEMO-123456", "dense": r"DEMO-12345\u0036 ",
+              "nested": r'{\"id\":\"DEMO-12345\\u0036\"}'}.get(kind, "DEMO-12345X")
+    prefix = '{"note":"'
+    end = '","count":1}' if kind == "integer" else '"}'
+    if kind == "early":
+        prefix += suffix
+        suffix = ""
+    if kind == "dense":
+        unit = suffix
+    if kind == "nested":
+        # Leading spaces remain legal JSON whitespace in the decoded field.
+        unit = " "
+    width = size - len(prefix + suffix + end)
+    n, remainder = divmod(width, len(unit.encode()))
+    raw = prefix + unit * n + " " * remainder + suffix + end
+    if len(raw.encode()) != size:
+        raise AssertionError("wrong fixture size")
+    return raw, kind in ("early", "late", "dense", "nested")
+
+
+class Sink:
+    calls = 0
+    received = None
+
+    async def call_tool(self, name, arguments):
+        self.calls += 1
+        self.received = (name, arguments)
+        return RESULT
+
+
+def run(guard, size, kind, workers):
+    raw, deny = fixture(size, kind)
+    expected = ("read", json.loads(raw))
+    request = {"type": "function", "function": {"name": "read", "arguments": raw}}
+    barrier = threading.Barrier(workers, timeout=60)
+
+    async def measure():
+        sink = Sink()
+        timings = []
+        for i in range(5 + SAMPLES // workers):
+            if i == 5:
+                barrier.wait()
+                start = time.perf_counter_ns()
+                cpu = time.thread_time_ns()
+            before = sink.calls
+            t = time.perf_counter_ns()
+            try:
+                result = await guard.call_openai_tool(sink, request)
+            except PermissionError as error:
+                elapsed = time.perf_counter_ns() - t
+                if not deny or sink.calls != before or str(error) != "Tool request denied":
+                    raise
+            else:
+                elapsed = time.perf_counter_ns() - t
+                if (deny or sink.calls != before + 1 or sink.received != expected
+                        or result.content[0].text != "ok"):
+                    raise AssertionError("incorrect decision, argument or result")
+            if i >= 5:
+                timings.append(elapsed / 1000)
+        return timings, start, time.perf_counter_ns(), time.thread_time_ns() - cpu
+
+    with ThreadPoolExecutor(workers) as pool:
+        rows = list(pool.map(lambda _: asyncio.run(measure()), range(workers)))
+    times = sorted(t for row in rows for t in row[0])
+    wall = max(row[2] for row in rows) - min(row[1] for row in rows)
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (1048576 if sys.platform == "darwin" else 1024)
+    return [size, kind, workers, "deny" if deny else "allow", len(times),
+            *(round(x, 3) for x in (statistics.median(times), times[math.ceil(.95 * len(times)) - 1],
+                                    times[math.ceil(.99 * len(times)) - 1], sum(r[3] for r in rows) / len(times) / 1000,
+                                    len(times) * 1e9 / wall, peak))]
+
+
+if __name__ == "__main__":
+    os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] = "True"
+    os.environ["LITELLM_TELEMETRY"] = "False"
+    guard = LiteLLMTools([r"DEMO-[0-9]{6}"])
+    writer = csv.writer(sys.stdout, lineterminator="\n")
+    writer.writerow(["bytes", "case", "workers", "decision", "samples", "p50_us", "p95_us", "p99_us",
+                     "cpu_us", "calls_s", "cumulative_rss_mib"])
+    for size in (256, 1 << 20):
+        for kind in ("clean", "late", "escapes", "newlines", "dense", "nested", "integer", "unicode", "early"):
+            for workers in (1, 4):
+                writer.writerow(run(guard, size, kind, workers))
+                sys.stdout.flush()
