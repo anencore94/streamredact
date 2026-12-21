@@ -4,7 +4,7 @@
 use std::io;
 
 #[derive(Clone, Copy)]
-pub(super) struct Column {
+pub(crate) struct Column {
     at: usize,
     expected: u8,
     mask: u8,
@@ -33,7 +33,7 @@ impl Column {
     }
 }
 
-pub(super) struct Screen(pub Column, pub Column);
+pub(crate) struct Screen(pub Column, pub Column);
 
 impl Screen {
     // Keep filtering independent of key lookups and writer calls. Flush
@@ -48,7 +48,7 @@ impl Screen {
     ) -> io::Result<()> {
         let mut positions = [0usize; 32];
         let mut n = 0;
-        self.scan(data, from, limit, |pos| {
+        self.scan::<io::Error>(data, from, limit, |pos| {
             positions[n] = pos;
             n += 1;
             if n == positions.len() {
@@ -61,13 +61,13 @@ impl Screen {
     }
 
     #[inline]
-    pub fn scan(
+    pub fn scan<E>(
         &self,
         data: &[u8],
         from: usize,
         limit: usize,
-        mut visit: impl FnMut(usize) -> io::Result<()>,
-    ) -> io::Result<()> {
+        mut visit: impl FnMut(usize) -> Result<(), E>,
+    ) -> Result<(), E> {
         const LOW: u64 = 0x7f7f7f7f7f7f7f7f;
         let Self(a, b) = self;
         let x = &data[from + a.at..limit + a.at];
@@ -239,7 +239,7 @@ mod tests {
                 for size in 0..=192 {
                     let mut found = vec![];
                     screen
-                        .scan(&data, from, from + size, |pos| {
+                        .scan::<()>(&data, from, from + size, |pos| {
                             found.push(pos);
                             Ok(())
                         })

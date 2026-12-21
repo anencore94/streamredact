@@ -38,6 +38,8 @@ CPU are microseconds per decision.
 | frequent | regex_set | 0.417 | 0.584 | 0.667 | 0.57 | 6.703 |
 | frequent | siphon | 34095.0 | 35235.917 | 37334.958 | 34260.016 | 146.844 |
 
+For the later Rust optimization, see [paired runs against v0.3.0 and this checkout](windows.md).
+
 ## Reading the results
 
 Each of 1, 32 and 128 rules matches one fixed prefix followed by six

@@ -299,7 +299,7 @@ impl Policy {
                 mask,
             })
         });
-        if combine && rules.len() > 1 && mask == 0 {
+        if combine && mask == 0 {
             if let Some(ids) = identifiers::Identifiers::compile(&sources) {
                 return Ok(Self {
                     matcher: Matcher::Identifiers(ids),
@@ -530,6 +530,18 @@ impl<'a> Scan<'a> {
     /// it without reading the supplied bytes.
     pub fn push(&mut self, mut bytes: &[u8]) -> Option<Hit> {
         while !bytes.is_empty() && self.hit.is_none() {
+            // A complete window inside this read needs no staging. Keep one
+            // byte of left context and the provisional suffix for the next
+            // window. Only the unfinished tail must outlive this call.
+            if bytes.len() >= WINDOW && self.window.is_empty() {
+                let policy = self.policy.as_ref();
+                let safe = WINDOW - policy.overlap;
+                self.hit = policy.inspect_window(&bytes[..WINDOW], self.cursor, safe, self.base);
+                self.base += safe - 1;
+                self.cursor = 1;
+                bytes = &bytes[safe - 1..];
+                continue;
+            }
             let take = bytes.len().min(WINDOW - self.window.len());
             if self.window.capacity() > WINDOW / 2
                 && self.window.len() + take > self.window.capacity()
@@ -538,15 +550,23 @@ impl<'a> Scan<'a> {
                 self.window.reserve_exact(WINDOW - self.window.len());
             }
             self.window.extend_from_slice(&bytes[..take]);
-            bytes = &bytes[take..];
             if self.window.len() == WINDOW {
                 let safe = WINDOW - self.policy.as_ref().overlap;
                 self.hit = self.inspect(safe);
                 let discard = safe - 1;
-                self.window.drain(..discard);
                 self.base += discard;
                 self.cursor = 1;
+                let keep = WINDOW - discard;
+                // Reuse the caller's suffix only if this read supplied all
+                // of it and another full window is available.
+                if take >= keep && bytes.len() - take >= discard {
+                    self.window.clear();
+                    bytes = &bytes[take - keep..];
+                    continue;
+                }
+                self.window.drain(..discard);
             }
+            bytes = &bytes[take..];
         }
         self.hit
     }
@@ -566,6 +586,56 @@ impl<'a> Scan<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn full_reads_only_stage_the_unsettled_tail() {
+        let policy = Policy::compile(&[r"\bLAB-[0-9]{6}\b"], &[]).unwrap();
+        let mut input = vec![b' '; WINDOW * 64];
+        let mut scan = policy.scan();
+        assert_eq!(scan.push(&input), None);
+        assert_eq!(scan.base + scan.window.len(), input.len());
+        assert!(scan.window.capacity() < WINDOW);
+        assert_eq!(scan.finish(), None);
+
+        input[..10].copy_from_slice(b"LAB-123456");
+        let mut scan = policy.scan();
+        let hit = policy.first_match(&input).unwrap();
+        assert_eq!(scan.push(&input), Some(hit));
+        assert_eq!(scan.window.capacity(), 0);
+        assert_eq!(scan.push(b"ignored"), Some(hit));
+        assert_eq!(scan.finish(), Some(hit));
+    }
+
+    #[test]
+    fn stitched_reads_match_staged_push_decisions_and_offsets() {
+        let policy = Policy::compile(&[r"\bID[0-9]{3,6}\b", r"ABC.{0,32}DEF"], &[]).unwrap();
+        let step = WINDOW - policy.overlap - 1;
+        for prefix in [0, 1, step - 1, step, step + 1, WINDOW - 1] {
+            for cut in [step, step * 2, step * 3] {
+                for delta in [-8, -1, 0, 1, 8] {
+                    let start = cut.checked_add_signed(delta).unwrap();
+                    let mut data = vec![b'.'; WINDOW * 5 + 101];
+                    data[start..start + 10].copy_from_slice(b" ID123456 ");
+                    let mut direct = policy.scan();
+                    let mut staged = policy.scan();
+                    for chunk in [
+                        &data[..prefix],
+                        &data[prefix..WINDOW * 4],
+                        &data[WINDOW * 4..],
+                    ] {
+                        let got = direct.push(chunk);
+                        for part in chunk.chunks(1024) {
+                            staged.push(part);
+                        }
+                        assert_eq!(got, staged.hit);
+                    }
+                    let expected = policy.first_match(&data);
+                    assert_eq!(staged.finish(), expected);
+                    assert_eq!(direct.finish(), expected);
+                }
+            }
+        }
+    }
 
     #[test]
     fn staging_does_not_grow_past_the_window_for_uneven_chunks() {
