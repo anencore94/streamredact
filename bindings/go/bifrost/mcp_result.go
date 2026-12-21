@@ -138,8 +138,7 @@ func (p *resultGuard) cleanText(ctx *schemas.BifrostContext, text string) (strin
 	}
 	// Do not rewrite serialized objects as ordinary text. A replacement could
 	// invalidate JSON or conceal a remaining escaped match from the next scan.
-	raw := bytes.TrimSpace(sdk.Bytes(text))
-	if len(raw) > 0 && (raw[0] == '{' || raw[0] == '[') && json.Valid(raw) {
+	if inspect.Container(sdk.Bytes(text)) != nil {
 		return "", false
 	}
 	// Preserve the existing encoded size and replacement limits on very
