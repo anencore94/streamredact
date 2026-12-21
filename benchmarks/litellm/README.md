@@ -383,3 +383,55 @@ surrogate pairs reached 37,590 checks/s versus 9,541 previously and
 the fixtures and denied calls never reached the in-memory tool. The
 [loopback test](../../integration/optional/test_litellm_clients.py) checks
 for zero additional tool POSTs and provider bytes on rejected tails.
+
+## Mixed MCP arguments
+
+Use the current [dispatch harness](mcp_arguments.py) with each release-mode
+wheel on the M2 setup above. Run each command in a separate process.
+
+```sh
+# Baseline 0e95954 and candidate, in turn
+python -I benchmarks/litellm/mcp_arguments.py --scalars
+# Candidate with orjson 3.13.0 in the benchmark process
+python -I benchmarks/litellm/mcp_arguments.py --scalars --decoder orjson
+```
+
+The extra cases combine a large note with a negative integer, boolean
+flags and a null cursor, with or without a late escaped match. A trailing
+float and nested object exercise Python fallback. All 52 cases retain the
+same policy, LiteLLM call converter, synthetic tool and result handling.
+In addition to checking verdicts and dispatch counts, the harness checks
+top-level key order and exact value types to catch boolean/integer swaps.
+These checks contribute to throughput and CPU. Callback latency excludes
+the checks.
+
+The orjson control replaces just the argument decoder on these valid
+unique-key fixtures. It retains StreamRedact's raw and decoded checks.
+This comparison measures the cost of choosing a decoder inside the same
+wrapper. orjson silently accepts duplicate keys, so the substitution is
+confined to the benchmark.
+
+| Measurement order | Baseline | Candidate | orjson control |
+| --- | --- | --- | --- |
+| Baseline first | [CSV](checkedscalar-before.csv) | [CSV](checkedscalar-after.csv) | [CSV](checkedscalar-orjson.csv) |
+| orjson first, baseline last | [CSV](revscalar-before.csv) | [CSV](revscalar-after.csv) | [CSV](revscalar-orjson.csv) |
+
+Single-thread 1 MiB p50 ranges across both runs, in µs, rounded to
+the nearest µs. Each process checked 10,400 timed decisions with no
+mismatches or denied tool executions.
+
+| Fixture | Baseline | Candidate | orjson |
+| --- | ---: | ---: | ---: |
+| Integer at end | 823–824 | 128–141 | 296–325 |
+| Flags and null cursor | 804–809 | 129–140 | 297–301 |
+| Flags with late escaped denial | 801–805 | 129–139 | 288–309 |
+| Dense escaped matches | 578 | 596–623 | 330–349 |
+| Trailing float | 804–824 | 824–885 | 301–308 |
+
+Candidate throughput exceeded baseline in 32 then 26 of 52 cases.
+It exceeded the orjson control in 19 then 21 of 26 large cases.
+Performance varied with run order, especially at 256 B and for
+four-thread tails. For example, the nested-last candidate p99 at
+four threads was 29.53 ms then 6.02 ms. The flat scalar gain held
+in both runs. Dense escapes and general Python fallback remain slower
+than the orjson control on one thread.

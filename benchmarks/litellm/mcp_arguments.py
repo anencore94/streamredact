@@ -1,6 +1,8 @@
 """Time the installed MCP wrapper through LiteLLM's real OpenAI call converter."""
+import argparse
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 import csv
 import json
 import math
@@ -24,6 +26,15 @@ def fixture(size, kind):
               "nested": r'{\"id\":\"DEMO-12345\\u0036\"}'}.get(kind, "DEMO-12345X")
     prefix = '{"note":"'
     end = '","count":1}' if kind == "integer" else '"}'
+    if kind in ("flags", "flags-late"):
+        prefix = '{"verbose":false,"note":"'
+        end = '","count":-123,"cache":true,"cursor":null}'
+        if kind == "flags-late":
+            suffix = r"DEMO-12345\u0036"
+    if kind == "float":
+        end = '","weight":0.5}'
+    if kind == "nested-last":
+        end = '","config":{"include":true}}'
     if kind == "early":
         prefix += suffix
         suffix = ""
@@ -37,7 +48,7 @@ def fixture(size, kind):
     raw = prefix + unit * n + " " * remainder + suffix + end
     if len(raw.encode()) != size:
         raise AssertionError("wrong fixture size")
-    return raw, kind in ("early", "late", "dense", "nested")
+    return raw, kind in ("early", "late", "dense", "nested", "flags-late")
 
 
 class Sink:
@@ -53,6 +64,11 @@ class Sink:
 def run(guard, size, kind, workers):
     raw, deny = fixture(size, kind)
     expected = ("read", json.loads(raw))
+
+    def shape(obj):
+        return [(key, type(value)) for key, value in obj.items()]
+
+    expected_shape = shape(expected[1])
     request = {"type": "function", "function": {"name": "read", "arguments": raw}}
     barrier = threading.Barrier(workers, timeout=60)
 
@@ -75,7 +91,7 @@ def run(guard, size, kind, workers):
             else:
                 elapsed = time.perf_counter_ns() - t
                 if (deny or sink.calls != before + 1 or sink.received != expected
-                        or result.content[0].text != "ok"):
+                        or shape(sink.received[1]) != expected_shape or result.content[0].text != "ok"):
                     raise AssertionError("incorrect decision, argument or result")
             if i >= 5:
                 timings.append(elapsed / 1000)
@@ -95,12 +111,30 @@ def run(guard, size, kind, workers):
 if __name__ == "__main__":
     os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] = "True"
     os.environ["LITELLM_TELEMETRY"] = "False"
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--scalars", action="store_true", help="include mixed scalar and fallback cases")
+    parser.add_argument("--decoder", choices=("installed", "orjson"), default="installed",
+                        help="replace only the argument decoder in this synthetic process")
+    args = parser.parse_args()
+    cases = ("clean", "late", "escapes", "newlines", "dense", "nested", "integer", "unicode", "early")
+    if args.scalars:
+        cases += ("flags", "flags-late", "float", "nested-last")
     guard = LiteLLMTools([r"DEMO-[0-9]{6}"])
     writer = csv.writer(sys.stdout, lineterminator="\n")
     writer.writerow(["bytes", "case", "workers", "decision", "samples", "p50_us", "p95_us", "p99_us",
                      "cpu_us", "calls_s", "cumulative_rss_mib"])
-    for size in (256, 1 << 20):
-        for kind in ("clean", "late", "escapes", "newlines", "dense", "nested", "integer", "unicode", "early"):
-            for workers in (1, 4):
-                writer.writerow(run(guard, size, kind, workers))
-                sys.stdout.flush()
+    with ExitStack() as stack:
+        if args.decoder == "orjson":
+            # Valid fixtures with unique keys only. Never use this substitution
+            # for untrusted data because it removes duplicate-key rejection.
+            from unittest.mock import patch
+            import orjson
+            from streamredact_adapter import litellm_mcp
+
+            stack.enter_context(patch.object(litellm_mcp, "_tool_scalar_object", orjson.loads))
+            stack.enter_context(patch.object(litellm_mcp, "_load_json", orjson.loads))
+        for size in (256, 1 << 20):
+            for kind in cases:
+                for workers in (1, 4):
+                    writer.writerow(run(guard, size, kind, workers))
+                    sys.stdout.flush()
