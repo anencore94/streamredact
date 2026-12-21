@@ -21,6 +21,9 @@ def decision(engine, text):
         hits = SCANNER._result_rules(text)
         if hits is not None:
             return bool(hits)
+    if engine == "orjson-regex":
+        # Valid fixtures only. orjson does not preserve duplicate keys.
+        return any(fast_rx.search(v) for v in _json_fields(orjson.loads(text)))
     fields = _json_fields(_load_json(text))
     if engine == "native":
         return any(SCANNER.scan_chunks([v.encode()]) is not None for v in fields)
@@ -77,8 +80,13 @@ def measure(engine, clients, size, case, texts):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("engine", choices=("native", "python"))
+    parser.add_argument("engine", choices=("native", "python", "orjson-regex"))
     args = parser.parse_args()
+    if args.engine == "orjson-regex":
+        import orjson
+        import regex
+
+        fast_rx = regex.compile(RULE, regex.ASCII | regex.IGNORECASE)
     print("engine,threads,bytes,case,p50_us,p95_us,p99_us,cpu_us,requests_s,process_peak_kib")
     for threads in (1, 4):
         for length in (256, 1 << 20):

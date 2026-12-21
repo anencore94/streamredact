@@ -46,9 +46,19 @@ fn string(input: &str) -> Option<(Cow<'_, str>, &str)> {
                 let (ch, tail) = unicode_escape(digits)?;
                 buf.push(ch);
                 s = tail;
-            } else {
-                buf.push(short_escape(*code.as_bytes().first()?)?);
-                s = &code[1..];
+                continue;
+            }
+            buf.push(short_escape(*code.as_bytes().first()?)?);
+            s = &code[1..];
+            // Copy short ASCII runs directly between adjacent escapes.
+            // Leave long or non-ASCII spans to the bulk scanner.
+            for _ in 0..8 {
+                let byte = *s.as_bytes().first()?;
+                if !(0x20..0x80).contains(&byte) || matches!(byte, b'"' | b'\\') {
+                    break;
+                }
+                buf.push(char::from(byte));
+                s = &s[1..];
             }
         }
     }
@@ -217,6 +227,22 @@ mod tests {
         for count in [255, 256] {
             let text = format!("[{}]", vec!["false"; count].join(","));
             assert_eq!(result_fields(&text).is_some(), count == 255);
+        }
+    }
+
+    #[test]
+    fn short_ascii_runs_stop_at_json_and_utf8_boundaries() {
+        for width in 0..=10 {
+            let span = "x".repeat(width);
+            let text = format!(r#""\n{span}한\t{span}\\\u0061""#);
+            assert_eq!(
+                result_fields(&text).unwrap(),
+                [format!("\n{span}한\t{span}\\a")]
+            );
+            for byte in 0..=31 {
+                let bad = format!("\"\\n{span}{}\"", char::from(byte));
+                assert!(result_fields(&bad).is_none());
+            }
         }
     }
 

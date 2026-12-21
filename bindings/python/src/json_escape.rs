@@ -85,31 +85,32 @@ fn pair(high: u16, low: u16) -> Option<char> {
 
 // Complete tool strings can validate all four digits together. The streaming
 // parser retains its incremental state across chunk boundaries.
+#[inline]
 fn unit(bytes: &[u8]) -> Option<u16> {
-    const HEX: [u8; 256] = {
-        let mut table = [255; 256];
+    // An invalid digit sets a bit above the 16-bit result regardless of
+    // its position. This permits one range check after joining the digits.
+    const HEX: [u32; 256] = {
+        let mut table = [0x10000; 256];
         let mut i = 0;
         while i < 10 {
-            table[b'0' as usize + i] = i as u8;
+            table[b'0' as usize + i] = i as u32;
             i += 1;
         }
         i = 0;
         while i < 6 {
-            table[b'a' as usize + i] = 10 + i as u8;
-            table[b'A' as usize + i] = 10 + i as u8;
+            table[b'a' as usize + i] = 10 + i as u32;
+            table[b'A' as usize + i] = 10 + i as u32;
             i += 1;
         }
         table
     };
     let [a, b, c, d, ..] = bytes else { return None };
     let [a, b, c, d] = [*a, *b, *c, *d].map(|byte| HEX[byte as usize]);
-    if a | b | c | d > 15 {
-        return None;
-    }
-    Some(u16::from_be_bytes([a << 4 | b, c << 4 | d]))
+    u16::try_from(a << 12 | b << 8 | c << 4 | d).ok()
 }
 
 /// Input starts just after the first JSON Unicode escape prefix.
+#[inline]
 pub(super) fn unicode_escape(digits: &str) -> Option<(char, &str)> {
     let high = unit(digits.as_bytes())?;
     if (0xd800..=0xdbff).contains(&high) {
@@ -123,7 +124,7 @@ pub(super) fn unicode_escape(digits: &str) -> Option<(char, &str)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Escape, unicode_escape};
+    use super::{Escape, unicode_escape, unit};
 
     fn incremental(digits: &str) -> Option<char> {
         let mut state = Escape::AfterSlash;
@@ -134,6 +135,17 @@ mod tests {
             }
         }
         None
+    }
+
+    #[test]
+    fn invalid_bytes_fail_in_every_hex_position() {
+        for index in 0..4 {
+            for byte in 0..=u8::MAX {
+                let mut digits = *b"Ff09";
+                digits[index] = byte;
+                assert_eq!(unit(&digits).is_some(), byte.is_ascii_hexdigit());
+            }
+        }
     }
 
     #[test]

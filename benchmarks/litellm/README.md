@@ -206,13 +206,16 @@ Nested inputs previously returned to Python for decoding under the GIL. The Rust
 
 ### Unicode tool fields
 
-The [decoded field benchmark](result_threads.py) adds escaped Korean, UTF-16 surrogate pairs and a mixture of short escapes and Unicode. Use the concurrent tool field commands above with this script on all three installs. The table shows 1 MiB checks/s with four Python threads on Apple M2 and CPython 3.12.11.
+The [decoded field benchmark](result_threads.py) adds escaped Korean, UTF-16 surrogate pairs and a mixture of short escapes and Unicode. Run the concurrent tool field commands above with this script. For a second Python implementation install `orjson==3.13.0` and `regex==2026.12.19`, then run `python -I benchmarks/litellm/result_threads.py orjson-regex`. Each engine checks identical valid inputs for the same ASCII case-insensitive pattern. The orjson comparison only applies to valid fixtures with unique keys because that decoder drops duplicate keys.
 
-| Payload | [Before at ea5e1d5](unicode-before.csv) | [Candidate](unicode-after.csv) | [Python JSON and re](unicode-python.csv) |
-| --- | ---: | ---: | ---: |
-| ASCII as Unicode escapes | 1,272 | 7,096 | 663 |
-| Escaped Korean | 1,030 | 5,598 | 673 |
-| Surrogate pairs | 1,298 | 7,672 | 1,044 |
-| Mixed escapes | 744 | 4,534 | 398 |
+The table shows 1 MiB checks/s with four Python threads on Apple M2 and CPython 3.12.11. The linked CSV files give latency percentiles, CPU time and cumulative peak RSS for 36 cases per implementation.
 
-The previous decoder handed strings back to Python after 32 Unicode escapes. The new path validates each complete escape in Rust. For escaped ASCII, p99 fell from 5.80 ms to 638 µs. On 256 B plain and integer-metadata controls, p50 rose by about 0.04 µs for both thread counts. The CSV files include CPU time, cumulative process peak RSS and p50/p95/p99 for all 36 cases. The candidate exceeded the Python reference throughput in all 36 in this single run. This comparison covers only the decoded check on valid synthetic inputs, with equal numbers of protected values and near misses. It does not measure HTTP or the full guardrail.
+| Payload | [Before at ea5e1d5](unicode-before.csv) | [Candidate](unicode-after.csv) | [Python JSON and re](unicode-python.csv) | [orjson and regex](unicode-orjson.csv) |
+| --- | ---: | ---: | ---: | ---: |
+| ASCII as Unicode escapes | 1,266 | 9,850 | 690 | 2,221 |
+| Escaped Korean | 1,027 | 7,295 | 671 | 1,728 |
+| Surrogate pairs | 1,310 | 9,660 | 1,039 | 2,119 |
+| Mixed escapes | 741 | 4,844 | 400 | 1,111 |
+| Short log rows | 2,763 | 4,045 | 197 | 2,093 |
+
+The previous decoder handed strings back to Python after 32 Unicode escapes. The new path validates each complete escape in Rust and copies short ASCII runs between escaped delimiters. For escaped ASCII, p99 fell from 6.33 ms to 513 µs. The candidate exceeded both Python implementations in throughput on all 36 cases in this single run. It improved on the previous wheel in 29 cases. One-thread plain 1 MiB p50 rose from 64.2 to 67.7 µs. These measurements cover only the decoded check, with equal numbers of matches and near misses. They exclude HTTP and the rest of the guardrail.
