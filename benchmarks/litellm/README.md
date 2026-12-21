@@ -219,3 +219,47 @@ The table shows 1 MiB checks/s with four Python threads on Apple M2 and CPython 
 | Short log rows | 2,763 | 4,045 | 197 | 2,093 |
 
 The previous decoder handed strings back to Python after 32 Unicode escapes. The new path validates each complete escape in Rust and copies short ASCII runs between escaped delimiters. For escaped ASCII, p99 fell from 6.33 ms to 513 µs. The candidate exceeded both Python implementations in throughput on all 36 cases in this single run. It improved on the previous wheel in 29 cases. One-thread plain 1 MiB p50 rose from 64.2 to 67.7 µs. These measurements cover only the decoded check, with equal numbers of matches and near misses. They exclude HTTP and the rest of the guardrail.
+
+## Decoded text callbacks
+
+The [text benchmark](text_fields.py) passes a fresh Python string to
+`StreamRedactGuardrail.apply_guardrail` for each decision. The hook can
+borrow an ordinary ASCII string when there is no protected-code index.
+Request masking can also skip collecting rule IDs for the audit report.
+The reporting API still returns every name. Non-ASCII text keeps the
+original byte path to avoid retaining an additional UTF-8 cache on the
+caller's object. A match in a response still blocks even with masking
+configured.
+
+On Apple M2, Python 3.12.11 and LiteLLM 1.113.0, the installed
+[previous wheel built from the checkout](text-before.csv) and
+[candidate wheel](text-after.csv) gave the following results for 1 MiB.
+The baseline uses the Rust and Python sources in `82d11d4`. Each row
+shows p50 in microseconds and peak traced Python allocation in bytes.
+
+| Operation | Input | Before µs | After µs | Before bytes | After bytes |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Request check | Clean near miss | 40.292 | 23.917 | 1,050,201 | 1,974 |
+| Request check | Late hit | 48.125 | 24.666 | 1,051,257 | 3,793 |
+| Request mask | Late hit | 129.333 | 121.625 | 3,146,861 | 2,098,244 |
+| Request mask | 8,192 hits | 851.125 | 836.959 | 3,302,524 | 2,245,682 |
+| Request mask | Unicode and late hit | 976.709 | 1016.000 | 8,389,863 | 8,389,855 |
+| Response check | Clean near miss | 39.292 | 23.542 | 1,050,201 | 1,974 |
+
+These are two sequential local runs. Unicode masking was 4% slower and
+several small mask cases had higher p99. Repeat on your host. The Python
+allocation measurement uses a separate `tracemalloc` call and excludes
+the original field, native allocations and process RSS. The 200 timed
+calls follow ten warmups. They exclude initial decoding, HTTP and model
+time. Each call checks the complete output or expected denial. The dense
+fixture has an ID every 128 bytes. A denial can finish early, while a
+mask must process all matches.
+
+Run from the repository root with the wheel and proxy installed in an
+isolated environment. Use the same versions for both builds.
+
+```sh
+LITELLM_LOCAL_MODEL_COST_MAP=True LITELLM_TELEMETRY=False \
+  python -I benchmarks/litellm/text_fields.py > text-fields.csv
+python -I integration/optional/test_dense_masking.py -v
+```

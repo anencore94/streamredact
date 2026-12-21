@@ -112,8 +112,20 @@ class NamedRules:
     def first(self, data):
         return next(self.findings(data, limit=1), None)
 
+    def first_text(self, text):
+        """Return the first named byte span, borrowing compact ASCII strings."""
+        # Borrowing non-ASCII str can retain an extra UTF-8 cache on the
+        # caller's object. Use the original byte path for those and for code.
+        if self.code is None and type(text) is str and text.isascii():
+            hit = self.scanner._first_text(text)
+            return None if hit is None else (self.names[hit[0]], hit[1], hit[2])
+        return self.first(text.encode("utf-8", errors="surrogatepass"))
+
     def mask_for_gateway(self, text):
         """Return (safe text, None) or (None, blocking code rule)."""
+        if self.code is None and type(text) is str and text.isascii():
+            output = self.scanner._mask_gateway(text, self._markers)
+            return (text if output is None else output.decode("utf-8", errors="replace")), None
         data = text.encode("utf-8", errors="surrogatepass")
         if self.code is not None:
             hit = next(self._code_findings(data), None)
