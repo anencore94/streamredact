@@ -4,7 +4,7 @@ import json
 from contextvars import ContextVar
 import math
 
-from streamredact_native import normalize_for_match
+from streamredact_native import Scanner, normalize_for_match
 from streamredact_native.streamredact_native import _tool_string_fields
 
 from ._chat_policy import UNSUPPORTED_FIELDS
@@ -265,6 +265,17 @@ class AgentPolicy:
 
     def inspect_tool_result(self, content: str) -> bool:
         """Inspect a tool's text output before adding it to model context."""
+        # Preserve raw-first audit order and the per-field transforms used
+        # by normalization and source policies. None requests the full decoder.
+        if (type(self) is AgentPolicy and type(self.scanner) is Scanner
+                and not self.normalize and self.code_index is None and self.rename_index is None
+                and type(content) is str):
+            try:
+                hits = self.scanner._result_rules(content, include_raw=True)
+            except UnicodeEncodeError:
+                raise _UnsupportedInput("invalid Unicode text") from None
+            if hits is not None:
+                return bool(hits) and _record_hit("rule", hits)
         return self._matches(_result_fields(content))
 
     def inspect(self, data: dict) -> bool:

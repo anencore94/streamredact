@@ -178,9 +178,20 @@ impl Scanner {
         })
     }
 
-    /// Only decoded fields count here. The gateway handles raw text separately.
-    fn _result_rules(&self, py: Python<'_>, text: &str) -> Option<Vec<usize>> {
+    /// LiteLLM handles raw text separately. Agent checks start with the raw
+    /// spelling, even before fallback validation of duplicate object keys.
+    #[pyo3(signature = (text, *, include_raw=false))]
+    fn _result_rules(&self, py: Python<'_>, text: &str, include_raw: bool) -> Option<Vec<usize>> {
         inspect_field(py, text.len(), || {
+            if include_raw {
+                if let Some(hit) = self.0.first_match(text.as_bytes()) {
+                    return Some(vec![hit.rule]);
+                }
+                // Metadata keys and plain tool output need only the raw scan.
+                if !text.trim_start().starts_with(['{', '[', '"']) {
+                    return Some(Vec::new());
+                }
+            }
             let fields = tool_arguments::result_fields(text)?;
             let hit = fields
                 .iter()
@@ -191,8 +202,8 @@ impl Scanner {
 
     /// Fuse the clean check, replacement and tail for a complete MCP field.
     /// The host still checks the released bytes and any embedded JSON.
-    fn _mask_tool(&self, py: Python<'_>, data: &Bound<'_, PyBytes>) -> PyResult<Option<Vec<u8>>> {
-        let raw = data.as_bytes();
+    fn _mask_tool(&self, py: Python<'_>, text: &str) -> PyResult<Option<Vec<u8>>> {
+        let raw = text.as_bytes();
         let run = || -> PyResult<Option<Vec<u8>>> {
             if self.0.first_match(raw).is_none() {
                 return Ok(None);

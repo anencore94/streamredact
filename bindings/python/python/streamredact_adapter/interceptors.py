@@ -36,7 +36,7 @@ class ToolPolicy:
         if isinstance(value, str):
             # A negative scan already verifies plain strings. JSON-shaped text
             # still needs the embedded-document check even without a raw hit.
-            output = self.policy.scanner._mask_tool(value.encode())
+            output = self.policy.scanner._mask_tool(value)
             if output is None:
                 if value.lstrip().startswith(("{", "[", '"')):
                     self.check(value)

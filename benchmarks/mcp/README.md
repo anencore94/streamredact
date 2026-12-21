@@ -243,3 +243,18 @@ denial for a token spanning two text blocks or hidden in a JSON escape.
 All 6,000 measured verdicts and outputs matched the fixtures, including
 unchanged near misses and no released denied results. This checks emitted
 results after execution. Request-side zero-byte checks are separate.
+
+## Embedded JSON in tool fields
+
+Use the [same runner](hook_load.py) with `--embedded` in the CPEX 0.1.4 environment above. Run it once with the wheel at `b856c18` and once with the candidate. Add `--native-only` to skip the Python reference on repeat runs. The expanded workload keeps the five controls and adds nested text with a near miss, escaped Korean text before a match, and an array with a protected value in its last block.
+
+A local profile of 180 one-MiB escaped denials attributed 141 of 160 ms to Python JSON decoding in the tool masking path. The candidate scans the raw spelling first and then checks individual decoded fields in Rust. Source and normalization policies retain their existing Python checks.
+
+| 1 MiB, four workers | [Before p50 µs](embedded-before.csv) | [After p50 µs](embedded-after.csv) | [Python re p50 µs](embedded-python.csv) | After p99 µs |
+| --- | ---: | ---: | ---: | ---: |
+| Escaped match | 3,475 | 133 | 45,601 | 272 |
+| Nested near miss | 3,490 | 133 | 46,928 | 176 |
+| Escaped Korean | 4,098 | 585 | 62,308 | 773 |
+| Array | 3,559 | 135 | 45,960 | 198 |
+
+Across the 32 conditions, the candidate had higher measured throughput than both the prior wheel and the Python reference in this run. All three passed every output and denial check. Single-worker p99 rose in three controls, from 5.46 to 5.96 µs on clean 256 B, 256 to 264 µs on sparse 1 MiB, and 461 to 464 µs on dense 1 MiB. With only 100 calls per row these tail estimates are noisy. This measures CPEX post-invoke processing on synthetic inputs. A separate [live ContextForge test](../../integration/optional/test_contextforge_live.py) verifies zero new target connections and zero requests on denial, including a late escaped identifier after 64 KiB. Its near miss reaches the target once and the return value is masked.

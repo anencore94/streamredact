@@ -156,6 +156,35 @@ class AgentPolicyTests(unittest.TestCase):
         function["parameters"]["properties"][secret] = {"type": "string"}
         self.assertTrue(self.policy.inspect(self.data))
 
+    def test_native_result_matches_ordered_reference(self):
+        from streamredact_adapter.agent import _result_fields
+
+        cases = [
+            "ordinary", "한글", "DEMO-123456", "[]", "[compiler] warning",
+            '  {"name":"DEMO-123456"}', r'  {"rows":[{"x":"DEMO-12345\u0036"}]}',
+            r'["account","transfer"]', r'"account transfer"', r'{"x":"\ud800"}',
+            '{"x":0,"x":1}', '{"x":"DEMO-123456","x":1}', '{"x":1e400}', "\ud800",
+            '{"x":' + "[" * 34 + "false" + "]" * 34 + "}",
+        ]
+        for value in cases:
+            with self.subTest(value=value):
+                try:
+                    expected = self.policy._matches(_result_fields(value))
+                except ValueError:
+                    with self.assertRaises(ValueError):
+                        self.policy.inspect_tool_result(value)
+                else:
+                    self.assertEqual(self.policy.inspect_tool_result(value), expected)
+
+        normalized = AgentPolicy(Scanner(["DEMO123456"]), normalize=True)
+        self.assertTrue(normalized.inspect_tool_result(r'{"id":"\uff24EMO-123456"}'))
+
+        class CustomScanner:
+            def scan_chunks(self, chunks):
+                return (0, 0, 2) if chunks == [b"ok"] else None
+
+        self.assertTrue(AgentPolicy(CustomScanner()).inspect_tool_result('{"x":"ok"}'))
+
     def test_code_policy_checks_each_decoded_field_independently(self):
         source = b"return unit_price * count - private_discount"
         index = CodeIndex([source], width=len(source.replace(b" ", b"")))

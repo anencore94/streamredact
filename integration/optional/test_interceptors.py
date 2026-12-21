@@ -70,7 +70,7 @@ class InterceptorTests(unittest.TestCase):
                 self.assertEqual(scanner.scan_chunks([raw]), hit)
                 stream = scanner.redactor(replacement=b"[REDACTED]")
                 expected = b"".join(stream.push(chunk) for chunk in parts) + stream.finish()
-                self.assertEqual(scanner._mask_tool(raw), expected if hit else None)
+                self.assertEqual(scanner._mask_tool(raw.decode()), expected if hit else None)
 
     def test_atomic_result(self):
         raw = {"content": [{"type": "text", "text": "한글 DEMO-123456"}],
@@ -98,6 +98,23 @@ class InterceptorTests(unittest.TestCase):
             self.assertEqual(audit, {"rule_id": "rule/1"})
         finally:
             _audit_context.reset(token)
+
+    def test_embedded_audit_order(self):
+        policy = Interceptors(["SECOND", "FIRST", "RAW"]).tools.policy
+        for text, rule in [
+            (r'{"rows":["FIR\u0053T","SECON\u0044"]}', 1),
+            (r'{"a":"FIR\u0053T","b":"RAW"}', 2),
+            (r'{"x":"RAW","x":"duplicate"}', 2),
+            (r'{"rows":[{"SECON\u0044":"ok"}]}', 0),
+            (r'{"a":0.5,"b":"FIR\u0053T"}', 1),
+        ]:
+            audit = {}
+            token = _audit_context.set(audit)
+            try:
+                self.assertTrue(policy.inspect_tool_result(text))
+                self.assertEqual(audit, {"rule_id": f"rule/{rule}"})
+            finally:
+                _audit_context.reset(token)
 
     def test_unsupported_and_residual(self):
         for bad in ({"content": [{"type": "image"}]}, {"content": [], "DEMO-123456": 1},
