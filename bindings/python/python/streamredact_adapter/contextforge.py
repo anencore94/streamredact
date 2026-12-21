@@ -15,7 +15,9 @@ class StreamRedactPlugin(Plugin):
 
     def __init__(self, config):
         super().__init__(config)
-        self.tools = ToolPolicy((config.config or {}).get("dlp_patterns"))
+        settings = config.config or {}
+        self.tools = ToolPolicy(settings.get("dlp_patterns"),
+                                join_text_blocks=settings.get("dlp_join_text_blocks", False))
 
     async def tool_pre_invoke(self, payload, context, extensions=None):
         try:

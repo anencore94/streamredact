@@ -43,6 +43,23 @@ class InterceptorTests(unittest.TestCase):
         clean["params"]["_meta"] = {"key": "DEMO-123456"}
         self.assertFalse(self.invoke("request", clean)["valid"])
 
+    def test_join_text_blocks(self):
+        def result(*parts):
+            return {"content": [{"type": "text", "text": text} for text in parts]}
+
+        split = result("DEMO-", "", "123456")
+        self.assertFalse(self.invoke("response", split)["modified"])
+        with self.assertRaises(ValueError):
+            Interceptors(["DEMO"], join_text_blocks="false")
+        self.service = Interceptors(["DEMO-[0-9]{6}"], join_text_blocks=True)
+        for body in (split, result('{"note":"DEMO-', r'12345\u0036"}')):
+            with self.assertRaisesRegex(PermissionError, "^Tool result denied$"):
+                self.invoke("response", body)
+        safe = result("DEMO-123456", " and ", "DEMO-12345x")
+        self.assertEqual(self.invoke("response", safe)["payload"],
+                         result("[REDACTED]", " and ", "DEMO-12345x"))
+        self.assertEqual(safe["content"][0]["text"], "DEMO-123456")
+
     def test_atomic_result(self):
         raw = {"content": [{"type": "text", "text": "한글 DEMO-123456"}],
                "structuredContent": {"rows": ["DEMO-123456"]}, "_meta": {"copy": "DEMO-123456"}}

@@ -39,15 +39,15 @@ after request transformations. Keep the inspected input immutable until sent.
 Run in active mode, fail closed on timeout and keep raw values out of logs.
 Only the host can guarantee zero bytes to the tool on request denial.
 By the response phase the tool may have executed. These synchronous methods
-scan independent fields. They cannot detect a value split over distinct fields.
+scan independent fields by default. See [joined text blocks](#joined-text-blocks)
+for hosts that assemble text from several blocks.
 
 Keep LiteLLM 1.113.0 and CPEX 0.1.4 in separate environments because they
 require incompatible versions of rich. Use the [ContextForge plugin](mcp-gateway.md)
 inside a compatible gateway. For raw JSON and SSE use the native Go relay.
 
 Run `python -I integration/optional/test_interceptors.py` against the installed
-wheel. Four handler tests passed on Python 3.12, alongside four CPEX tests and
-eight live LiteLLM tests in separate environments. External SEP host
+wheel. Six handler tests, five Python SDK tests and five CPEX tests passed on Python 3.12. External SEP host
 interoperability remains unverified. See the [hook measurements](../benchmarks/mcp/README.md#decoded-hook-comparison).
 
 ## Python SDK client
@@ -175,3 +175,19 @@ The [two-service test](../integration/optional/test_mcp_client.py) uses
 the Python SDK over loopback HTTP for discovery, denial, masking and an
 unsupported result. It uses the same method declarations on both sides.
 Compatibility with independent implementations of the draft remains unverified.
+
+## Joined text blocks
+
+If a host appends text blocks with no delimiter, enable
+`Interceptors(patterns, join_text_blocks=True)` or
+`InterceptorExtension(patterns, join_text_blocks=True)` in a development
+checkout. For ContextForge set `dlp_join_text_blocks: true` under plugin
+`config`. This setting defaults to false so independent records stay independent.
+
+After normal per-block masking, the policy checks the concatenated text
+of one result, including decoded values if it forms JSON. For example,
+`DEMO-12` followed by `3456` triggers a denial under `DEMO-[0-9]{6}`.
+The host must discard the whole result on denial. This happens after tool
+execution and does not undo side effects. Safe results retain their original
+block boundaries. The extra check allocates a joined string, so bound result
+sizes. It does not combine metadata, separate calls or text with separators.

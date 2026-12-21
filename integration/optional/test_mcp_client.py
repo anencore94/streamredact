@@ -68,7 +68,7 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
     async def test_extension_http(self):
         from streamredact_adapter.mcp_extension import INVOKE, LIST, Envelope, InterceptorExtension
 
-        extension = InterceptorExtension([r"DEMO-[0-9]{6}"])
+        extension = InterceptorExtension([r"DEMO-[0-9]{6}"], join_text_blocks=True)
         with service(extensions=[extension]) as (url, _, _), service() as (target, posts, calls):
             async with Client(url) as policy, Client(target) as tool:
                 self.assertEqual(policy.server_capabilities.extensions[extension.identifier],
@@ -76,6 +76,14 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
                 result = await policy.request(LIST, Envelope(event="tools/call"))
                 check, mask = result.interceptors
                 self.assertFalse(check["failOpen"] or mask["failOpen"])
+
+                split = [{"type": "text", "text": part} for part in ("DEMO-1", "23456")]
+                with self.assertRaises(MCPError) as denied:
+                    await policy.request(INVOKE, Envelope(
+                        name=mask["name"], phase="response", event="tools/call",
+                        payload={"content": split}))
+                self.assertEqual(denied.exception.code, -32000)
+                self.assertNotIn("DEMO-", str(denied.exception))
 
                 async def dispatch(path):
                     args = {"name": "read", "arguments": {"path": path}}
