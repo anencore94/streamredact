@@ -1,5 +1,5 @@
 // Package bifrostdlp implements a Bifrost core LLMPlugin for text Chat
-// Completions. Install last on a dedicated Chat client, after all rewrites.
+// Completions and opt-in Responses. Install last, after all trusted rewrites.
 package bifrostdlp
 
 import (
@@ -22,14 +22,18 @@ func (*Plugin) PostLLMHook(_ *schemas.BifrostContext, r *schemas.BifrostResponse
 	return r, e, nil
 }
 
+func structured(ctx *schemas.BifrostContext) bool {
+	return ctx != nil && ctx.Value(schemas.BifrostContextKeyUseRawRequestBody) != true &&
+		ctx.Value(schemas.BifrostContextKeyLargePayloadMode) != true &&
+		ctx.Value(schemas.BifrostContextKeyLargePayloadReader) == nil
+}
+
 func inspectable(ctx *schemas.BifrostContext, req *schemas.BifrostRequest) bool {
-	if req == nil || ctx == nil || (req.RequestType != schemas.ChatCompletionRequest && req.RequestType != schemas.ChatCompletionStreamRequest) {
+	if req == nil || !structured(ctx) || (req.RequestType != schemas.ChatCompletionRequest && req.RequestType != schemas.ChatCompletionStreamRequest) {
 		return false
 	}
 	chat := req.ChatRequest
-	if chat == nil || len(chat.Input) == 0 || len(chat.RawRequestBody) != 0 || len(chat.GetExtraParams()) != 0 ||
-		ctx.Value(schemas.BifrostContextKeyUseRawRequestBody) == true || ctx.Value(schemas.BifrostContextKeyLargePayloadMode) == true ||
-		ctx.Value(schemas.BifrostContextKeyLargePayloadReader) != nil {
+	if chat == nil || len(chat.Input) == 0 || len(chat.RawRequestBody) != 0 || len(chat.GetExtraParams()) != 0 {
 		return false
 	}
 	for _, msg := range chat.Input {
@@ -57,6 +61,10 @@ func (p *Plugin) PreLLMHook(ctx *schemas.BifrostContext, req *schemas.BifrostReq
 			return req, nil, nil
 		}
 	}
+	return deny()
+}
+
+func deny() (*schemas.BifrostRequest, *schemas.LLMPluginShortCircuit, error) {
 	status, fallback := 403, false
 	return nil, &schemas.LLMPluginShortCircuit{Error: &schemas.BifrostError{
 		IsBifrostError: true, StatusCode: &status, AllowFallbacks: &fallback,
