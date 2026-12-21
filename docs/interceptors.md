@@ -175,6 +175,61 @@ the Python SDK over loopback HTTP for discovery, denial, masking and an
 unsupported result. It uses the same method declarations on both sides.
 For the working group’s Go wire format use the separate extension below.
 
+## LiteLLM MCP client
+
+Use this checkout adapter when your Python app owns the loop between a
+model and an MCP server. The [local demo](../examples/mcp/litellm_tools.py)
+discovers one tool, blocks an escaped ID before execution and prints
+`found [REDACTED]` on the allowed call. It needs no model or provider key.
+Use a fresh Python 3.12 environment and run from the repository root.
+
+```sh
+python -m pip install ./bindings/python 'litellm[proxy]==1.113.0' 'mcp==2.4.0'
+python -I examples/mcp/litellm_tools.py
+```
+
+The adapter calls LiteLLM's `load_mcp_tools` and `call_openai_tool`.
+Pass an already opened MCP client. Reuse the compiled policy across calls.
+
+```python
+from streamredact_adapter.litellm_mcp import LiteLLMTools
+
+guard = LiteLLMTools([r"DEMO-[0-9]{6}"])
+
+async def guarded_turn(session, model_turn):
+    catalog = await guard.load_mcp_tools(session)
+    # The application authorizes the selected tool before returning the call.
+    call = await model_turn(tools=catalog)
+    result = await guard.call_openai_tool(session, call)
+    return " ".join(block.text for block in result.content)
+```
+
+- **Discovery** contacts the MCP server. The adapter checks the OpenAI
+  function definitions that LiteLLM returns. A restricted field, duplicate
+  name or unfinished cursor chain withholds the catalog.
+- **Dispatch** accepts a complete Chat function call with JSON string
+  arguments. It checks the raw spelling, name, decoded keys, values and
+  embedded JSON. Duplicate keys, invalid JSON, non-finite numbers and
+  non-object roots fail before `tools/call`. The checked argument object
+  goes to LiteLLM without another JSON round trip in the adapter.
+- **Return** masks text blocks, structured content and metadata. It checks
+  the space-joined view by default. Match the host's actual separator with
+  `text_block_separator`. A tool error, unsupported content or residual match
+  withholds the result. The tool may already have executed. Do not retry
+  automatically or return the original text.
+
+Use a trusted server and enforce authorization, timeouts, size limits and
+output schema validation in the host. Keep the provider guard on the model
+route. Installing the package alone leaves direct calls to LiteLLM or the
+SDK unchanged.
+
+The [loopback test](../integration/optional/test_litellm_clients.py) used
+LiteLLM 1.113.0 and 1.115.0.dev1, MCP 2.4.0 and the OpenAI Python client.
+After discovery, rejected calls added zero HTTP POSTs and zero body bytes
+at the tool server. The synthetic provider returned a function call, the
+tool ran once and the next Chat request carried the masked text. A separate
+in-process server exercised pagination, duplicate names and repeated cursors.
+
 ## Joined text blocks
 
 If a host appends text blocks with no delimiter, enable

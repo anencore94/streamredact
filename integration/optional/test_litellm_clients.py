@@ -18,6 +18,53 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from test_litellm_unified import MASTER_KEY, proxy, transcript  # noqa: E402
 
 
+class MCPDiscovery(unittest.IsolatedAsyncioTestCase):
+    async def test_cancellation_is_not_retried_or_treated_as_a_policy_error(self):
+        from streamredact_adapter.litellm_mcp import LiteLLMTools
+
+        calls = []
+
+        class Session:
+            async def call_tool(self, name, arguments):
+                calls.append((name, arguments))
+                raise asyncio.CancelledError
+
+        guard = LiteLLMTools(["DEMO"])
+        with self.assertRaises(asyncio.CancelledError):
+            await guard.call_openai_tool(Session(), {
+                "type": "function", "function": {"name": "lookup", "arguments": '{"id":1}'},
+            })
+        self.assertEqual(calls, [("lookup", {"id": 1})])
+
+    async def test_catalog_pages_and_denials(self):
+        from mcp import Client
+        from mcp.server import Server
+        from mcp.types import ListToolsResult, Tool
+        from streamredact_adapter.litellm_mcp import LiteLLMTools
+
+        guard = LiteLLMTools([r"DEMO-[0-9]{6}"])
+        for mode in ("ok", "duplicate", "restricted", "loop"):
+            cursors = []
+
+            async def page(ctx, params):
+                cursor = params.cursor if params else None
+                cursors.append(cursor)
+                name = "first" if not cursor or mode == "duplicate" else "second"
+                description = "DEMO-123456" if cursor and mode == "restricted" else "safe"
+                tool = Tool(name=name, description=description, input_schema={"type": "object"})
+                more = "next" if not cursor or mode == "loop" else None
+                return ListToolsResult(tools=[tool], next_cursor=more)
+
+            async with Client(Server("catalog", on_list_tools=page)) as client:
+                if mode == "ok":
+                    catalog = await guard.load_mcp_tools(client)
+                    self.assertEqual([item["function"]["name"] for item in catalog], ["first", "second"])
+                else:
+                    with self.assertRaisesRegex(PermissionError, "^Tool catalog denied$"):
+                        await guard.load_mcp_tools(client)
+                self.assertEqual(cursors, [None, "next"])
+
+
 class TerminalEvents(unittest.IsolatedAsyncioTestCase):
     async def test_incomplete_and_conflicting_streams(self):
         response = SimpleNamespace(status="completed", error=None)
@@ -60,6 +107,69 @@ class Clients(unittest.TestCase):
 
     def request(self, route, stream, text):
         return json.loads(transcript(route, text)) | {"model": "demo", "stream": stream}
+
+    def test_mcp_discovery_and_dispatch(self):
+        from litellm.types.utils import ChatCompletionMessageToolCall
+        from mcp import Client
+        from optional.test_mcp_client import service
+        from streamredact_adapter.litellm_mcp import LiteLLMTools
+
+        tools = LiteLLMTools([r"DEMO-[0-9]{6}"])
+
+        def call(arguments):
+            return ChatCompletionMessageToolCall(function={"name": "lookup", "arguments": arguments})
+
+        async def exercise():
+            with service(tool_name="lookup") as (url, posts, calls):
+                async with Client(url) as session:
+                    with self.assertRaisesRegex(PermissionError, "^Tool catalog denied$"):
+                        await LiteLLMTools(["synthetic file"]).load_mcp_tools(session)
+                    catalog = await tools.load_mcp_tools(session)
+                    self.assertEqual([item["function"]["name"] for item in catalog], ["lookup"])
+                    before = self.provider.snapshot(), list(posts)
+                    for raw in (
+                        r'{"path":"DEMO-12345\u0036"}',
+                        r'{"path":"DEMO-123456","path":"ok"}',
+                        r'{"path":"ok","p\u0061th":"ok"}',
+                        r'{"path":"{\"a\":\"DEMO-12345\\u0036\"}"}',
+                        r'{"path":"\ud800"}', r'{"DEMO-12345\u0036":"ok"}',
+                        '{"path":', '[]', '{"path":NaN}', '{"path":1e500}',
+                    ):
+                        with self.assertRaisesRegex(PermissionError, "^Tool request denied$"):
+                            await tools.call_openai_tool(session, call(raw))
+                    self.assertEqual((self.provider.snapshot(), posts), before)
+                    self.assertEqual(calls, [])
+
+                    # Discover through LiteLLM, send the schema to a local proxy
+                    # and dispatch the OpenAI SDK's actual function call.
+                    self.provider.reply = {"arguments": r'{"path":"secre\u0074"}'}
+                    completion = self.ai.chat.completions.create(
+                        model="demo", messages=[{"role": "user", "content": "lookup"}], tools=catalog)
+                    tool_call = completion.choices[0].message.tool_calls[0]
+                    result = await tools.call_openai_tool(session, tool_call)
+                    self.assertEqual(calls, ["secret"])
+                    self.assertEqual(result.content[0].text, "found [REDACTED]")
+                    self.assertEqual(result.structured_content, {"result": "found [REDACTED]"})
+                    self.assertNotIn("DEMO-", result.model_dump_json())
+                    self.provider.reply = "public"
+                    reply = self.ai.chat.completions.create(model="demo", messages=[
+                        {"role": "user", "content": "lookup"},
+                        {"role": "assistant", "tool_calls": [tool_call.model_dump(exclude_none=True)]},
+                        {"role": "tool", "tool_call_id": tool_call.id, "content": result.content[0].text},
+                    ])
+                    self.assertEqual(reply.choices[0].message.content, "public")
+                    sent = json.dumps(self.provider.bodies[-1][1])
+                    self.assertIn("found [REDACTED]", sent)
+                    self.assertNotIn("DEMO-", sent)
+
+                    for path in ("error", "embedded"):
+                        with self.assertRaisesRegex(PermissionError, "^Tool dispatch or result denied$"):
+                            await tools.call_openai_tool(session, call(json.dumps({"path": path})))
+                    clean = await tools.call_openai_tool(session, call('{"path":"DEMO-12345X"}'))
+                    self.assertEqual(clean.content[0].text, "ok")
+                    self.assertEqual(calls, ["secret", "error", "embedded", "DEMO-12345X"])
+
+        asyncio.run(exercise())
 
     def test_mcp_rendering_before_responses_dispatch(self):
         from litellm.responses.mcp.litellm_proxy_mcp_handler import LiteLLM_Proxy_MCP_Handler

@@ -101,6 +101,14 @@ This checks one field locally. Verify the configured route and provider separate
 
 The [live proxy tests](test_litellm_unified.py) count accepted connections, body bytes and complete POSTs at a loopback provider. They check all three client routes, plus a Chat function call with a 1 MiB argument. For streamed replies the mock splits a synthetic protected value across two SSE events. The client checks the denial and both halves of the value. A clean control reconstructs the text from deltas and checks the terminal event for the client protocol.
 
+### LiteLLM calls an MCP server
+
+If the application owns tool dispatch, use the [MCP client adapter](../docs/interceptors.md#litellm-mcp-client)
+to check the discovered OpenAI schemas, reject a function call before
+the tool HTTP request and mask the result before the next completion.
+The model proxy and the tool server are separate destinations. Keep the
+provider guard enabled on the model route.
+
 ### Official Python clients
 
 An HTTP success and a clean end of iteration can still mean **denied**.
