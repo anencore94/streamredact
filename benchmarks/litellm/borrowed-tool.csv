@@ -1,0 +1,13 @@
+argument_bytes,decision,variant,samples,p50_us,p95_us,p99_us
+32,allow,baseline,128,17.625,18.542,23.125
+32,allow,borrowed,128,18.041,18.625,23.125
+32,block,baseline,128,7.25,8.791,47.292
+32,block,borrowed,128,7.375,9.334,50.083
+65536,allow,baseline,128,35.02,35.5,35.708
+65536,allow,borrowed,128,34.125,48.708,62.75
+65536,block,baseline,128,17.52,17.917,58.083
+65536,block,borrowed,128,16.958,17.708,59.75
+1048576,allow,baseline,128,297.75,310.875,360.792
+1048576,allow,borrowed,128,263.792,303.417,330.084
+1048576,block,baseline,128,166.125,201.709,210.041
+1048576,block,borrowed,128,149.312,186.791,206.417
