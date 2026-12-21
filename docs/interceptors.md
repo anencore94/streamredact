@@ -212,13 +212,15 @@ async def guarded_turn(session, model_turn):
   embedded JSON. Duplicate keys, invalid JSON, non-finite numbers and
   non-object roots fail before `tools/call`. The checked argument object
   goes to LiteLLM without another JSON round trip in the adapter.
-  The native decoder handles flat ASCII JSON objects with up to 16
-  fields containing strings (including escaped Unicode), booleans, nulls
-  and numbers with up to 18 digits before the decimal point. For decimal
+  The native decoder handles ASCII JSON objects up to four levels
+  deep (including the root), with at most 16 keys per object and 256
+  keys across the tree. Each object has its own duplicate-key check.
+  Values may be objects, strings (including escaped Unicode), booleans,
+  nulls and numbers with up to 18 digits before the decimal point. For decimal
   fractions and exponents up to 32 characters per token, Python converts
-  the validated token to a finite float, preserving signed zero. Nested
-  objects, longer numbers and literal non-ASCII input use the strict
-  Python decoder. Both paths preserve key
+  the validated token to a finite float, preserving signed zero. Arrays,
+  objects beyond these limits, longer numbers and literal non-ASCII
+  input use the strict Python decoder. Both paths preserve key
   order and JSON types. The string `"false"` stays distinct from the
   boolean `false`.
 - **Return** masks text blocks, structured content and metadata. It checks

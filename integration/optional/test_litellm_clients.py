@@ -60,6 +60,29 @@ class MCPDiscovery(unittest.IsolatedAsyncioTestCase):
                 await dispatch(raw)
         self.assertEqual(len(calls), before)
 
+        # Keys repeat across sibling scopes. Nested metadata retains insertion
+        # order, types, signed zero and escaped text after conversion.
+        for obj in ({"k": {"k": "🙂", "b": True}, "other": {"k": None, "b": -0.0}},
+                    {"note": "x" * (1 << 20), "config": {"include": True, "filters": {"id": {"v": 1}}}},
+                    {"empty": {}, "a": {"x": 1}, "x": 2}):
+            raw = json.dumps(obj)
+            self.assertEqual(json.dumps(_tool_scalar_object(raw)), raw)
+            await dispatch(raw)
+            self.assertEqual(json.dumps(calls[-1]), raw)
+        for obj in ({"a": {"b": {"c": {"d": {}}}}},
+                    {str(k): {str(j): j for j in range(16)} for k in range(16)}):
+            raw = json.dumps(obj)
+            self.assertIsNone(_tool_scalar_object(raw))
+            await dispatch(raw)
+            self.assertEqual(calls[-1], obj)
+        before = len(calls)
+        for raw in (r'{"config":{"id":"DEMO-12345\u0036"}}', r'{"config":{"DEMO-12345\u0036":false}}',
+                    r'{"config":{"id":0,"\u0069d":1}}', r'{"config":{"v":1e999}}',
+                    r'{"config":{"v":1},"config":{}}', r'{"config":{"a":true,}}'):
+            with self.assertRaisesRegex(PermissionError, "^Tool request denied$"):
+                await dispatch(raw)
+        self.assertEqual(len(calls), before)
+
         for count in (0, 1, 16, 17):
             obj = {f"k{j}": "🙂\0\n한\\\"" * (j + 1) for j in range(count)}
             raw = json.dumps(obj)
@@ -75,7 +98,7 @@ class MCPDiscovery(unittest.IsolatedAsyncioTestCase):
             await dispatch(raw)
             self.assertEqual(json.dumps(calls[-1]), expected)
 
-        for raw in (r'{"k":["1",2,false,null],"x":"ok"}', r'{"k":{"s":"x"},"z":"0"}',
+        for raw in (r'{"k":["1",2,false,null],"x":"ok"}', r'{"k":{"s":[]},"z":"0"}',
                     r'{"n":9999999999999999999}', r'{"k":0.1234567890123456789012345678901}'):
             self.assertIsNone(_tool_scalar_object(raw))
             await dispatch(raw)
