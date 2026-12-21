@@ -286,6 +286,62 @@ exercises both response modes through LiteLLM, the OpenAI SDK and an
 HTTP MCP server. It checks zero additional tool POSTs or provider
 bytes on a rejected dispatch and verifies the masked follow-up request.
 
+## Anthropic Messages and MCP
+
+For a LiteLLM proxy serving Anthropic Messages, use the [checkout
+setup](#litellm-mcp-client) with the Anthropic Python SDK. The [local
+demo](../examples/mcp/litellm_tools.py) also runs with a synthetic
+decoded message. For a streaming client, consume the SDK event iterator
+from the beginning and wait for a final tool turn before authorizing
+a call.
+
+```python
+from streamredact_adapter.litellm_mcp import LiteLLMTools
+from streamredact_adapter.messages import completed_tool_message_async
+
+guard = LiteLLMTools([r"DEMO-[0-9]{6}"])
+
+async def run_ticket(session, client, prompt, authorize):
+    tools = await guard.load_message_tools(session)
+    async with client.messages.stream(
+        model="demo", max_tokens=256, tools=tools,
+        messages=[{"role": "user", "content": prompt}],
+    ) as events:
+        message = await completed_tool_message_async(events)
+    tool_id = authorize(message, "lookup")  # Reject disallowed names and inputs.
+    result = await guard.call_message_tool(
+        session, message, tool_use_id=tool_id, expected_name="lookup",
+    )
+    if len(result.content) != 1 or result.content[0].type != "text":
+        raise ValueError("Expected a single text block")
+    return {"type": "tool_result", "tool_use_id": tool_id,
+            "content": result.content[0].text}
+```
+
+Use `completed_tool_message(events)` with a synchronous SDK stream.
+These helpers expect an assistant turn ending in `tool_use`. They check
+block order and completion, decode input JSON deltas with duplicate-key
+rejection, and compare the resulting object with the final SDK block.
+A truncated stream, conflicting input, or extra event after
+`message_stop` raises `MessageNotCompleted`. SDK and transport errors
+propagate. Set timeouts and input limits in the host.
+
+For a non-streaming call pass the final `messages.create` result directly.
+**Decoded SDK objects cannot reveal duplicate keys or the original
+escape spelling.** Validate the wire JSON upstream if either matters.
+The adapter copies the selected input containers before inspection,
+preserving decoded types and checking embedded JSON. It rejects cycles,
+shared containers, non-finite numbers and non-JSON values. A selected
+call must be a direct `tool_use` with a unique ID and the authorized name.
+Server tools, toolset routing and delegated calls are unsupported.
+
+Send the returned block in the next user message with the checked
+assistant history. Guard that model request separately. Record successful
+IDs and avoid retries after an uncertain execution or a denied result.
+The [loopback test](../integration/optional/test_litellm_clients.py)
+covers both SDK modes through LiteLLM and an HTTP MCP server, including
+rejected inputs with zero additional tool POSTs and provider bytes.
+
 ## Joined text blocks
 
 If a host appends text blocks with no delimiter, enable
