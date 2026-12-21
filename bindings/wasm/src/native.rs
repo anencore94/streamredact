@@ -95,27 +95,59 @@ unsafe extern "C" fn sdlp_v1_push(handle: *mut Worker, data: *const u8, len: usi
     .unwrap_or(-1)
 }
 
+fn verdict(f: impl FnOnce() -> Result<Option<(u32, super::Hit)>, ()>) -> Verdict {
+    match catch_unwind(AssertUnwindSafe(f)) {
+        Ok(Ok(None)) => Verdict::default(),
+        Ok(Ok(Some((family, hit)))) => Verdict {
+            status: 1,
+            family,
+            rule: hit.rule as u32,
+            start: hit.start as u32,
+            end: hit.end as u32,
+        },
+        _ => Verdict {
+            status: -1,
+            ..Default::default()
+        },
+    }
+}
+
 #[unsafe(no_mangle)]
 unsafe extern "C" fn sdlp_v1_finish(handle: *mut Worker) -> Verdict {
-    catch_unwind(AssertUnwindSafe(|| {
+    verdict(|| {
         // SAFETY: exclusive live handle. Taking the field consumes it once.
-        let field = unsafe { handle.as_mut() }?.field.take()?;
-        Some(match field.finish() {
-            None => Verdict::default(),
-            Some((family, hit)) => Verdict {
-                status: 1,
-                family,
-                rule: hit.rule as u32,
-                start: hit.start as u32,
-                end: hit.end as u32,
-            },
-        })
-    }))
-    .ok()
-    .flatten()
-    .unwrap_or(Verdict {
-        status: -1,
-        ..Default::default()
+        Ok(unsafe { handle.as_mut() }
+            .ok_or(())?
+            .field
+            .take()
+            .ok_or(())?
+            .finish())
+    })
+}
+
+/// Inspect one complete field without staging a partial stream.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn sdlp_v1_field(handle: *const Worker, data: *const u8, len: usize) -> Verdict {
+    verdict(|| {
+        // SAFETY: Go holds the worker lock and lends the bytes only for this call.
+        let w = unsafe { handle.as_ref() }.ok_or(())?;
+        if w.field.is_some() || len > CAP || (len != 0 && data.is_null()) {
+            return Err(());
+        }
+        let bytes = if len == 0 {
+            &[][..]
+        } else {
+            unsafe { slice::from_raw_parts(data, len) }
+        };
+        if w.rules.exact.is_none() && w.rules.renamed.is_none() {
+            return Ok(w.rules.patterns.first_match(bytes).map(|hit| (0, hit)));
+        }
+        // Keep cross-family priority and the incremental code matchers.
+        let mut field = w.rules.begin();
+        if !bytes.is_empty() {
+            field.push(bytes);
+        }
+        Ok(field.finish())
     })
 }
 
@@ -196,6 +228,10 @@ mod tests {
             assert!(!a.is_null());
             let b = sdlp_v1_clone(a);
             assert!(!b.is_null());
+            assert_eq!(sdlp_v1_field(a, ptr::null(), 0).status, 0);
+            assert_eq!(sdlp_v1_field(a, ptr::null(), 1).status, -1);
+            assert_eq!(sdlp_v1_field(a, input.as_ptr(), CAP + 1).status, -1);
+            assert_eq!(sdlp_v1_field(a, input.as_ptr(), input.len()).status, 1);
             assert_eq!(sdlp_v1_finish(a).status, -1);
             assert_eq!(sdlp_v1_push(a, input.as_ptr(), input.len()), -1);
             assert_eq!(sdlp_v1_begin(a), 0);
@@ -206,6 +242,7 @@ mod tests {
             assert_eq!(sdlp_v1_finish(a).status, -1);
             assert_eq!(sdlp_v1_begin(a), 0);
             assert_eq!(sdlp_v1_push(a, input.as_ptr(), 5), 0);
+            assert_eq!(sdlp_v1_field(a, input.as_ptr(), input.len()).status, -1);
             sdlp_v1_free(a);
             assert_eq!(sdlp_v1_begin(b), 0);
             assert_eq!(sdlp_v1_push(b, input[5..].as_ptr(), 6), 0);

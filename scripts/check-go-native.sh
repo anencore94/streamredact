@@ -20,7 +20,7 @@ export STREAMREDACT_WASM="$root/bindings/wasm/target/wasm32-unknown-unknown/rele
 unset STREAMREDACT_WASM
 # Exercise the compatibility decoder used on older Go toolchains.
 (cd bindings/go && GOEXPERIMENT=nojsonv2 go test -tags streamredact_native -mod=readonly -count=1 -run '^(TestJSON|FuzzInspectJSON)' .)
-(cd bindings/go && GOEXPERIMENT=cgocheck2 go test -tags streamredact_native -mod=readonly -count=1 -run '^Test(MaskText|BorrowedNativeString|JSONToolResults|NativeOwnershipAndShutdown|EveryCut|StagingOwnsReadsAndFlushesFinalByte)$' . ./internal/sdk)
+(cd bindings/go && GOEXPERIMENT=cgocheck2 go test -tags streamredact_native -mod=readonly -count=1 -run '^Test(NativeSingleField|MaskText|BorrowedNativeString|JSONToolResults|NativeOwnershipAndShutdown|EveryCut|StagingOwnsReadsAndFlushesFinalByte)$' . ./internal/sdk)
 (cd bindings/go && CGO_ENABLED=0 go test -tags streamredact_native -mod=readonly -run '^TestNativeRequiresExplicitBuild$' .)
 for adapter in bifrost kagent; do
     (cd "bindings/go/$adapter" && go test -tags streamredact_native -mod=readonly -count=1 -v -timeout 240s ./...)

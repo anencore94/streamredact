@@ -52,3 +52,34 @@ go test -tags streamredact_native -mod=readonly -run '^$' \
   -cpuprofile=cpu.prof -o text.test .
 go tool pprof -top -cum text.test cpu.prof
 ```
+
+## Short field follow-up
+
+The 256-byte clean result in the earlier 15-operation sample warranted
+a longer run. The same machine and [benchmark](../bindings/go/bifrost/mcp_test.go)
+now compare `2c46206` with a single native call for fields of up to 64 KiB.
+The old path borrowed a worker, opened a stream, copied short reads into
+staging, flushed and finalized. The new path borrows the field directly
+for pattern policies. Code policies retain their existing matchers.
+Longer and fragmented input still uses the incremental API.
+
+| Matches in 256 B | Previous ns/op | Single call ns/op | Go allocs/op before → after |
+|---:|---:|---:|---:|
+| 0 | 473.6 | 237.0 | 3 → 1 |
+| 1 | 2188 | 1746 | 26 → 22 |
+| 16 | 2345 | 1870 | 26 → 22 |
+
+These are medians of seven means with 10,000 calls per repeat.
+The clean means ranged from 401.1 to 514.2 ns before and 205.6 to
+276.8 ns after. This comparison measures the new scan optimization
+relative to the prior native bridge. It cannot establish whether the
+earlier 15-operation difference was reproducible.
+[All samples](bifrost-short.csv) · [Field parity tests](../bindings/go/native_cgo_test.go)
+
+Rebuild the native archive for each revision as above and run in
+`bindings/go/bifrost` with `STREAMREDACT_TEST_BACKEND=native`.
+
+```sh
+go test -tags streamredact_native -mod=readonly -run '^$' \
+  -bench '^BenchmarkMCPText$/^native$/^256$/' -benchtime=10000x -count=7 -benchmem .
+```

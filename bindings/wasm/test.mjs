@@ -34,6 +34,7 @@ oversized.begin();
 assert.throws(() => oversized.push(new Uint8Array(16 * 1024 * 1024 + 1)));
 assert.throws(() => oversized.finish());
 const { instance: { exports: abi } } = await WebAssembly.instantiate(wasm);
+assert.equal(abi.sdlp_v1_field, undefined, "native borrowed fields must stay outside the WASM ABI");
 assert.equal(abi.sdlp_v1_mask_text, undefined, "WASM callers must block matches without a native text writer");
 assert.equal(abi.sdlp_v1_json, undefined, "native Go callbacks must stay outside the WASM ABI");
 assert.throws(() => abi.memory.grow(1024), RangeError);
