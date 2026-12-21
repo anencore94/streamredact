@@ -14,6 +14,20 @@ fn word(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
 }
 
+// Prove an oversized identifier prefix in whole blocks. Reduce all lanes
+// without a per-byte exit so LLVM can vectorize the ASCII classification.
+// A block containing any delimiter stays with the ordinary lexer.
+fn word_prefix(bytes: &[u8]) -> usize {
+    let mut n = 0;
+    for block in bytes.chunks_exact(64) {
+        if block.iter().fold(0u8, |bad, &b| bad | u8::from(!word(b))) != 0 {
+            break;
+        }
+        n += 64;
+    }
+    n
+}
+
 fn symbol(bytes: &[u8], lookup: impl FnOnce(&[u8]) -> u32) -> u32 {
     if !word(bytes[0]) {
         u32::from(bytes[0])
@@ -327,6 +341,21 @@ impl RenameScan {
     pub fn push(&mut self, bytes: &[u8]) -> Option<Hit> {
         if self.hit.is_some() {
             return self.hit;
+        }
+        // No reference can contain a word longer than WORD. Keep the
+        // overflow sentinel across calls and never skip its delimiter.
+        let mut bytes = bytes;
+        if bytes.len() >= 512 {
+            let prefix = word_prefix(bytes);
+            if prefix > WORD {
+                if self.lexer.pending.len() <= WORD {
+                    self.feed(&bytes[..WORD + 1], false);
+                    self.lexer.offset += prefix - (WORD + 1);
+                } else {
+                    self.lexer.offset += prefix;
+                }
+                bytes = &bytes[prefix..];
+            }
         }
         let width = self.index.width;
         if bytes.len() >= (width * 16).max(512)

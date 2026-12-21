@@ -61,3 +61,45 @@ done
 rm "$dir/resp.test"
 rmdir "$dir"
 ```
+
+## Long identifier cost
+
+The denial above ends a 1 MiB run of `x` bytes with a protected ID.
+A near miss at the same position cost almost as much. With the original
+native engine, keeping the mixed policy but disabling rename detection
+reduced the field-only denial from 2923 to 85 µs. The rename lexer spent
+time looking for token boundaries and visiting an oversized word byte by
+byte. The optimized lexer checks complete 64-byte blocks for ASCII word
+bytes. It retains the overflow state and hands the first block containing
+a delimiter to the ordinary lexer. The full policy stays enabled.
+
+[All three runs per arm](long-fields.csv) · [Go fixtures](../bindings/go/profile_test.go) ·
+[Boundary tests](../tests/renames.rs)
+
+| 1 MiB direct Bifrost SDK path | Before µs | After µs |
+| --- | ---: | ---: |
+| Clean log | 159.98 | 150.69 |
+| Newline every eight bytes | 162.65 | 163.01 |
+| Protected ID after a long word | 2851.31 | 172.27 |
+
+This is a new paired run on the same M2. The 16.55× improvement applies
+to this long-word denial. Ordinary logs have frequent boundaries. In the
+field-only tests, a final hit in ordinary logs rose from 119.79 to 122.12 µs.
+The control with rename detection disabled also varied between builds.
+These numbers describe local inspection and exclude provider I/O.
+
+Use the same benchmark files for both builds. Start with the baseline
+at d77b67c plus the new Go benchmark, then repeat with the optimized Rust
+source. Run each from the repository root with the native toolchain.
+
+```sh
+./scripts/build-go-native.sh
+export STREAMREDACT_TEST_BACKEND=native
+(cd bindings/go && go test -tags streamredact_native -run '^$' -bench '^BenchmarkLongFields$' -benchmem -count 3 -benchtime 100ms .)
+(cd bindings/go/bifrost && go test -tags streamredact_native -run '^Test(LiveCore|ResponsesCore|ResponsesFieldParity)$' -bench '^BenchmarkResponses$/(allow|deny|escaped)/1048576B/direct' -benchmem -count 3 -benchtime 200ms .)
+```
+
+The CSV reports the median of three benchmark means. The field-only rows
+vary the seed (logs, a repeated letter, mixed alphanumeric identifiers or
+punctuation), hit position and policy. Each iteration checks the decision
+and exact offsets. The no-rename arm only isolates the cost of that detector.
