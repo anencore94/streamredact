@@ -195,6 +195,34 @@ func TestMCPResultProjection(t *testing.T) {
 	}
 }
 
+func TestMCPMaskResidualAndUnicode(t *testing.T) {
+	ctx := schemas.NewBifrostContext(context.Background(), time.Time{})
+	e := testEngine(t, []byte(`{"dlp_patterns":["DEMO-[0-9]{6}","deny\\[REDACTED\\]","\\xF0"]}`))
+	guard := (&MCPGuard{Engine: e}).WithMaskedResults().(*resultGuard)
+	gap := strings.Repeat("한", 1<<18)
+	for _, text := range []string{
+		gap + "denyDEMO-123456", // replacement creates a new match
+		gap + "DEMO-123456\xff", // malformed input after a raw match
+		gap + "🙂",               // a byte match leaves an invalid UTF-8 suffix
+		`{"note":"DEMO-12345\u0036"}`,
+	} {
+		if out, ok := guard.cleanText(ctx, text); ok || out != "" {
+			t.Fatal("unsafe result released")
+		}
+	}
+	if out, ok := guard.cleanText(ctx, gap+"DEMO-12345X"); !ok || out != gap+"DEMO-12345X" {
+		t.Fatal("changed a near miss")
+	}
+	out, ok := guard.cleanText(ctx, gap+"DEMO-123456")
+	if os.Getenv("STREAMREDACT_TEST_BACKEND") == "native" {
+		if !ok || out != gap+"[REDACTED]" {
+			t.Fatal("incorrect late mask")
+		}
+	} else if ok || out != "" {
+		t.Fatal("mask unavailable, expected denial")
+	}
+}
+
 // BenchmarkMCPText covers a single decoded plain field and rechecks the
 // marker output. Transport and the rest of the SDK envelope are excluded.
 func BenchmarkMCPText(b *testing.B) {
@@ -210,13 +238,21 @@ func BenchmarkMCPText(b *testing.B) {
 	policy := (&MCPGuard{Engine: e}).WithMaskedResults().(*resultGuard)
 	rx := regexp.MustCompile("(?i)DEMO-[0-9]{6}")
 	for _, size := range []int{256, 1 << 20} {
-		for _, count := range []int{0, 1, 16} {
-			blockSize := min(size, 1024)
-			block := strings.Repeat("DEMO-123456 ", count) + "DEMO-12345x "
-			text := strings.Repeat(block+strings.Repeat("x", blockSize-len(block)), size/blockSize)
+		for _, fixture := range []struct {
+			name     string
+			perBlock int
+		}{{"0", 0}, {"1", 1}, {"16", 16}, {"late", 0}} {
+			var text string
+			if fixture.name == "late" {
+				text = strings.Repeat("x", size-len("DEMO-123456")) + "DEMO-123456"
+			} else {
+				blockSize := min(size, 1024)
+				block := strings.Repeat("DEMO-123456 ", fixture.perBlock) + "DEMO-12345x "
+				text = strings.Repeat(block+strings.Repeat("x", blockSize-len(block)), size/blockSize)
+			}
 			want := strings.ReplaceAll(text, "DEMO-123456", "[REDACTED]")
 			for _, impl := range []string{"go_re", "native"} {
-				b.Run(fmt.Sprintf("%s/%d/%d", impl, size, count), func(b *testing.B) {
+				b.Run(fmt.Sprintf("%s/%d/%s", impl, size, fixture.name), func(b *testing.B) {
 					b.SetBytes(int64(size))
 					b.ReportAllocs()
 					for b.Loop() {

@@ -83,3 +83,61 @@ Rebuild the native archive for each revision as above and run in
 go test -tags streamredact_native -mod=readonly -run '^$' \
   -bench '^BenchmarkMCPText$/^native$/^256$/' -benchtime=10000x -count=7 -benchmem .
 ```
+
+## Borrowed input and late matches
+
+The native Go bridge can now hand a complete decoded field to Rust's
+`replace_field`. Long unchanged spans can reach the private Go string
+builder directly during the synchronous call. Small writes stay buffered.
+`MaskText` checks UTF-8 on both input and output. Bifrost uses that guarantee
+to skip one repeated validation of the output. It still scans the released
+bytes and embedded documents for residual matches. The large encoded JSON
+fallback retains its own validation.
+
+[All 160 samples](bifrost-borrowed.csv) are operation means in ns. Below
+are medians of five means in µs from Apple M2, Go 1.27.4, darwin/arm64.
+Before is `4a333da`. Borrowed changes only the Rust bridge. Candidate also
+reuses the output validation. The same [benchmark](../bindings/go/bifrost/mcp_test.go)
+checks the exact result on every iteration. The late case has one ID ending
+at the final byte. The other labels give hits per 256 B block for small
+fields or per KiB for the large case.
+
+| Bytes | Fixture | Before | Borrowed | Candidate | Go regexp |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 256 | 0 | 0.557 | 0.243 | 0.273 | 3.163 |
+| 256 | 1 | 1.120 | 1.070 | 1.075 | 6.476 |
+| 256 | 16 | 1.247 | 1.125 | 1.113 | 6.280 |
+| 256 | late | 1.101 | 0.984 | 0.971 | 9.409 |
+| 1048576 | 0 | 51.700 | 44.652 | 47.129 | 16022.544 |
+| 1048576 | 1 | 245.669 | 227.825 | 208.444 | 33705.472 |
+| 1048576 | 16 | 364.912 | 368.172 | 328.369 | 36293.886 |
+| 1048576 | late | 258.237 | 221.807 | 207.539 | 49587.103 |
+
+Borrowing alone slightly slowed the dense 1 MiB fixture. With both changes,
+that case was 10% faster than before. Clean fields skip the replacement path,
+so the clean differences indicate run variation. The Go regexp comparison
+covers the same plain ASCII fixtures, policy, marker and residual check.
+It omits the native guard's UTF-8 and nested document checks. These timings
+cover one field, excluding transport and tool execution. They cannot establish
+service-level tail latency.
+
+Rebuild the archive for each revision. In `bindings/go/bifrost`, run the
+candidate test file against each build with the native tag. For the middle
+column apply only the change to `bindings/wasm/src/native/json.rs` on the
+baseline. Run the Go reference once on the candidate.
+
+```sh
+export STREAMREDACT_TEST_BACKEND=native
+for engine in native go_re; do
+  for size in 256 1048576; do
+    n=10000
+    if [ "$size" = 1048576 ]; then
+      n=200
+      if [ "$engine" = go_re ]; then n=15; fi
+    fi
+    go test -tags streamredact_native -mod=readonly -run '^$' \
+      -bench "^BenchmarkMCPText$/^${engine}$/^${size}$/" \
+      -benchtime="${n}x" -count=5 -benchmem .
+  done
+done
+```

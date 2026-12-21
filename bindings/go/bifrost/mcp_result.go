@@ -114,6 +114,11 @@ func (p *resultGuard) inspectText(ctx *schemas.BifrostContext, text string) erro
 	if len(text) > dlp.MaxFieldBytes || !utf8.ValidString(text) {
 		return dlp.ErrInvalid
 	}
+	return p.inspectValidText(ctx, text)
+}
+
+// The caller must already have checked the decoded length and UTF-8.
+func (p *resultGuard) inspectValidText(ctx *schemas.BifrostContext, text string) error {
 	state := inspect.State{Context: ctx, Decode: inspect.NewTokens, Bytes: dlp.MaxFieldBytes, Values: inspect.MaxValues,
 		Scan: func(data []byte) error {
 			hit, err := p.Engine.ScanChunks(ctx, data)
@@ -153,7 +158,9 @@ func (p *resultGuard) cleanText(ctx *schemas.BifrostContext, text string) (strin
 	if len(clean) > (dlp.MaxFieldBytes-2)/6 {
 		return p.maskLargeText(ctx, text)
 	}
-	if p.inspectText(ctx, clean) != nil {
+	// MaskText validates UTF-8 on its private output. Still scan all released
+	// bytes, including any new matches formed around a marker.
+	if p.inspectValidText(ctx, clean) != nil {
 		return "", false
 	}
 	return clean, true
