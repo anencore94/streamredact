@@ -47,8 +47,7 @@ require incompatible versions of rich. Use the [ContextForge plugin](mcp-gateway
 inside a compatible gateway. For raw JSON and SSE use the native Go relay.
 
 Run `python -I integration/optional/test_interceptors.py` against the installed
-wheel. Seven handler tests, five Python SDK tests and five CPEX tests passed on Python 3.12. External SEP host
-interoperability remains unverified. See the [hook measurements](../benchmarks/mcp/README.md#decoded-hook-comparison).
+wheel. Seven handler tests, five Python SDK tests and five CPEX tests passed on Python 3.12. The [Go SDK probe](#go-interceptor-client) runs separately. See the [hook measurements](../benchmarks/mcp/README.md#decoded-hook-comparison).
 
 ## Python SDK client
 
@@ -174,7 +173,7 @@ The zero-byte guarantee concerns denied requests to the target tool.
 The [two-service test](../integration/optional/test_mcp_client.py) uses
 the Python SDK over loopback HTTP for discovery, denial, masking and an
 unsupported result. It uses the same method declarations on both sides.
-Compatibility with independent implementations of the draft remains unverified.
+For the working group’s Go wire format use the separate extension below.
 
 ## Joined text blocks
 
@@ -191,3 +190,44 @@ The host must discard the whole result on denial. This happens after tool
 execution and does not undo side effects. Safe results retain their original
 block boundaries. The extra check allocates a joined string, so bound result
 sizes. It does not combine metadata, separate calls or text with separators.
+
+## Go interceptor client
+
+The [working group's Go SDK](https://github.com/modelcontextprotocol/experimental-ext-interceptors/tree/b488d14e34564dbe4e325632bd73d5f29b25af78/go/sdk)
+at `b488d14` uses different request and result envelopes from the draft
+examples. On a policy service dedicated to this client, use this registration.
+
+```python
+from mcp.server.mcpserver import MCPServer
+from streamredact_adapter.mcp_extension import GoInterceptorExtension
+
+policy = MCPServer("policy", extensions=[GoInterceptorExtension([r"DEMO-[0-9]{6}"])])
+app = policy.streamable_http_app(stateless_http=True, json_response=True)
+```
+
+| Client | Request payload | Approval | Mutation |
+| --- | --- | --- | --- |
+| Draft example | `{method, params}` | `valid` | `modified`, `payload` |
+| Go SDK | `{name, arguments}` | `validation.valid` | `mutation.modified`, sanitized `mutation.payload` and `payload` |
+
+Choose one extension per endpoint. The two advertise the same methods.
+The Go client decoded a missing validation record against the draft endpoint.
+Require a present, positive validation decision and reject method errors or
+missing fields. Enforce the [same host controls](#python-sdk-extension)
+and never retry a denied invocation using a different wire format.
+
+The [loopback probe](../integration/optional/interceptorhost/main.go) uses
+Go MCP SDK 1.7.0 and the working group's method registration and typed
+results against the Python SDK 2.4.0 server. It checks discovery, a clean
+call, escaped denial, malformed arguments, clean and masked copies, and
+an unsupported response. This tests the extension RPCs. A host still has
+to call them around dispatch. It does not establish support for all
+interceptor events or other SDK versions.
+
+With the checkout and Python SDK installed, run from the repository root.
+
+```sh
+probe=$(mktemp -d)
+(cd integration/optional/interceptorhost && go build -mod=readonly -o "$probe/client" .)
+python -I integration/optional/test_mcp_go.py "$probe/client"
+```
