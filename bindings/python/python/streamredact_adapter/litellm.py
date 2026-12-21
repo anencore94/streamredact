@@ -180,16 +180,12 @@ class StreamRedactGuardrail(CustomGuardrail):
             out.append(text)
         for function in _functions(inputs, request_data, input_type):
             try:
-                for part in _function_fields(function):
-                    hit = self.rules.first(part.encode("utf-8"))
-                    if hit is not None:
-                        break
-                else:
-                    continue
+                rule = _function_rule(self.rules, function)
             except (ValueError, TypeError, RecursionError):
                 raise GuardrailRaisedException(guardrail_name=self.guardrail_name,
                                               message="Unsupported DLP tool call") from None
-            self._deny(input_type, hit[0])
+            if rule is not None:
+                self._deny(input_type, rule)
         if texts:
             inputs["texts"] = out
         return inputs
@@ -208,10 +204,22 @@ def _functions(inputs, request_data, input_type):
         yield _field(call, "function")
 
 
-def _function_fields(function):
-    """Use the same raw and decoded JSON semantics as the agent hook."""
+def _function_rule(rules, function):
     name = _field(function, "name")
     arguments = _field(function, "arguments")
+    if rules.code is None and type(name) is str and type(arguments) is str:
+        hits = rules.scanner._tool_rules(_identifier(name), arguments)
+        if hits is not None:
+            return rules.names[hits[0]] if hits else None
+    for part in _function_fields(name, arguments):
+        hit = rules.first(part.encode("utf-8"))
+        if hit is not None:
+            return hit[0]
+    return None
+
+
+def _function_fields(name, arguments):
+    """Use the same raw and decoded JSON semantics as the agent hook."""
     if isinstance(arguments, dict):
         yield _identifier(name)
         yield from _json_fields(arguments)

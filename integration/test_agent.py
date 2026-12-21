@@ -199,5 +199,26 @@ class AgentPolicyTests(unittest.TestCase):
                 self.policy.inspect({"messages": [message]})
 
 
+# The paired benchmark runs AgentPolicyTests on both wheels. This private
+# native entry point exists only on the candidate wheel.
+class NativeToolVerdictTests(unittest.TestCase):
+    def test_native_tool_verdict_keeps_field_order_and_boundaries(self):
+        scanner = Scanner([r"\bDEMO-[0-9]{6}\b"], [("account", "transfer", 4)])
+        for name in ("read_file", "account transfer"):
+            for args in ('{}', '{"note":"DEMO-123456"}', r'{"DEMO-12345\u0036":"ok"}',
+                         r'{"note":"DEMO-12345\u0036","later":"account transfer"}',
+                         '{"note":"DEMO-123456x"}', '{"key":"한글🙂"}', '{"x":"account transfer"}'):
+                with self.subTest(name=name, args=args):
+                    expected = []
+                    for field in _call_fields(name, args):
+                        hit = scanner.scan_chunks([field.encode()])
+                        if hit is not None:
+                            expected.append(hit[0])
+                            break
+                    self.assertEqual(scanner._tool_rules(name, args), expected)
+        for args in ('{"a":"x","a":"y"}', '{"a":1}', '{"a":{} }', '{"x":"DEMO-123456"}!'):
+            self.assertIsNone(scanner._tool_rules("read_file", args))
+
+
 if __name__ == "__main__":
     unittest.main()
