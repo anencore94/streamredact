@@ -27,6 +27,18 @@ for (const start of [0, 65525, 65531, 131073]) {
   }
   assert.deepEqual(scan.finish(), {family: 0, rule: 0, start, end: start + 11});
 }
+// WASM keeps the block-only verdict for the same long UTF-8 field that
+// the native Go writer can mask. Offsets are bytes, including split scalars.
+const gap = Buffer.from("한🙂".repeat(65536));
+for (const [tail, hit] of [["DEMO-123456", true], ["DEMO-12345X", false]]) {
+  scan.begin();
+  scan.push(gap.subarray(0, 65536));
+  scan.push(gap.subarray(65536));
+  scan.push(Buffer.from(tail));
+  assert.deepEqual(scan.finish(), hit
+    ? {family: 0, rule: 0, start: gap.length, end: gap.length + 11}
+    : null);
+}
 await assert.rejects(createScanner(wasm, { ...reference.policy, dlp_cross_turn: true }));
 assert.throws(() => scan.finish());
 const oversized = await createScanner(wasm, {dlp_patterns:["DEMO"]});
