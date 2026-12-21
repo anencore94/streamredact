@@ -125,7 +125,7 @@ class NamedRules:
         """Return (safe text, None) or (None, blocking code rule)."""
         if self.code is None and type(text) is str and text.isascii():
             output = self.scanner._mask_gateway(text, self._markers)
-            return (text if output is None else output.decode("utf-8", errors="replace")), None
+            return (text if output is None else output), None
         data = text.encode("utf-8", errors="surrogatepass")
         if self.code is not None:
             hit = next(self._code_findings(data), None)
