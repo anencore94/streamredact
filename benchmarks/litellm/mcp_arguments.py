@@ -83,7 +83,25 @@ def message_turn(raw):
     from anthropic.types import Message, ToolUseBlock
 
     block = ToolUseBlock(id="chosen", type="tool_use", name="read", input=json.loads(raw))
-    return Message.model_construct(type="message", role="assistant", stop_reason="tool_use", content=[block])
+    return Message.model_construct(id="message", type="message", role="assistant", stop_reason="tool_use", content=[block])
+
+
+def message_events(raw, message, chunk):
+    # Replay the SDK event sequence without timing HTTP or SDK parsing.
+    from types import SimpleNamespace as Event
+
+    block = message.content[0]
+    initial = Event(type="tool_use", id=block.id, name=block.name, input={})
+    yield Event(type="message_start", message=Event(id=message.id))
+    yield Event(type="content_block_start", index=0, content_block=initial)
+    for offset in range(0, len(raw), chunk):
+        piece = raw[offset:offset + chunk]
+        delta = Event(type="input_json_delta", partial_json=piece)
+        yield Event(type="content_block_delta", index=0, delta=delta)
+        yield Event(type="input_json", partial_json=piece)
+    yield Event(type="content_block_stop", index=0, content_block=block)
+    yield Event(type="message_delta", delta=Event(stop_reason="tool_use"))
+    yield Event(type="message_stop", message=message)
 
 
 def run(guard, size, kind, workers, responses=None, count=1, messages=None):
@@ -99,6 +117,10 @@ def run(guard, size, kind, workers, responses=None, count=1, messages=None):
         turn = responses_turn(raw, count)
     elif messages:
         turn = message_turn(raw)
+        if messages == "stream":
+            from streamredact_adapter.messages import completed_tool_message
+
+            events = tuple(message_events(raw, turn, count))
     barrier = threading.Barrier(workers, timeout=60)
 
     async def measure():
@@ -116,7 +138,8 @@ def run(guard, size, kind, workers, responses=None, count=1, messages=None):
                     response = turn.model_dump(mode="python") if responses == "dump" else turn
                     result = await guard.call_response_tool(sink, response, call_id="chosen", expected_name="read")
                 elif messages:
-                    result = await guard.call_message_tool(sink, turn, tool_use_id="chosen", expected_name="read")
+                    final = completed_tool_message(events) if messages == "stream" else turn
+                    result = await guard.call_message_tool(sink, final, tool_use_id="chosen", expected_name="read")
                 else:
                     result = await guard.call_openai_tool(sink, request)
             except PermissionError as error:
@@ -153,8 +176,8 @@ if __name__ == "__main__":
                         help="replace only the argument decoder in this synthetic process")
     parser.add_argument("--responses", choices=("direct", "dump"),
                         help="select a Responses call directly or after a full SDK model_dump")
-    parser.add_argument("--messages", choices=("snapshot", "json", "orjson"),
-                        help="compare private input copies of a decoded Messages tool_use block")
+    parser.add_argument("--messages", choices=("snapshot", "json", "orjson", "stream"),
+                        help="compare private copies of decoded tool inputs or replay streamed Messages events")
     args = parser.parse_args()
     if args.messages and (args.responses or args.decoder != "installed"):
         parser.error("--messages takes a decoded input and cannot use --responses or --decoder")
@@ -168,6 +191,8 @@ if __name__ == "__main__":
     extra = ["selection", "output_items"] if args.responses else []
     if args.messages:
         extra = ["snapshot"]
+    if args.messages == "stream":
+        extra = ["fragment_chars"]
     writer.writerow(extra + ["bytes", "case", "workers", "decision", "samples", "p50_us", "p95_us", "p99_us",
                      "cpu_us", "calls_s", "cumulative_rss_mib"])
     with ExitStack() as stack:
@@ -195,10 +220,13 @@ if __name__ == "__main__":
 
             stack.enter_context(patch.object(litellm_mcp, "_tool_scalar_object", orjson.loads))
             stack.enter_context(patch.object(litellm_mcp, "_load_json", orjson.loads))
-        for count in ((1, 32) if args.responses else (1,)):
+        counts = (1, 32) if args.responses else (1,)
+        if args.messages == "stream":
+            counts = (256, 8192)
+        for count in counts:
             prefix = [args.responses, count] if args.responses else []
             if args.messages:
-                prefix = [args.messages]
+                prefix = [count] if args.messages == "stream" else [args.messages]
             for size in (256, 1 << 20):
                 for kind in cases:
                     for workers in (1, 4):

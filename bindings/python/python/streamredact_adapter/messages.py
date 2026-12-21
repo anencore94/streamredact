@@ -1,6 +1,8 @@
 """Consume Anthropic SDK Messages streams before selecting a client tool."""
 import math
 
+from streamredact_native.streamredact_native import _tool_scalar_object
+
 from .agent import _load_json
 
 
@@ -41,12 +43,23 @@ class _Turn:
 
     def advance(self, event):
         try:
-            self._accept(event)
+            # The SDK emits both the raw delta and a derived snapshot.
+            # Only a live tool block can take this path. Keep final and
+            # out-of-order events on the strict state machine.
+            kind = event.type
+            if self.active == "tool_use":
+                if kind == "input_json":
+                    return
+                if kind == "content_block_delta":
+                    if event.index != len(self.blocks) or event.delta.type != "input_json_delta":
+                        raise ValueError
+                    self.parts.append(event.delta.partial_json)
+                    return
+            self._accept(event, kind)
         except (AttributeError, TypeError, ValueError, RecursionError):
             raise MessageNotCompleted("Invalid Messages tool stream") from None
 
-    def _accept(self, event):
-        kind = event.type
+    def _accept(self, event, kind):
         if self.final is not None:
             raise ValueError
         if self.message_id is None:
@@ -91,10 +104,6 @@ class _Turn:
             if event.index != len(self.blocks):
                 raise ValueError
             if kind == "content_block_delta":
-                if self.active == "tool_use":
-                    if event.delta.type != "input_json_delta":
-                        raise ValueError
-                    self.parts.append(event.delta.partial_json)
                 return
             data = None
             if self.active == "tool_use":
@@ -102,7 +111,9 @@ class _Turn:
                 # truncated suffix. Decode the raw deltas once at block end.
                 raw = "".join(self.parts)
                 self.parts.clear()
-                args = _load_json(raw) if raw else {}
+                args = _tool_scalar_object(raw) if raw and raw.isascii() else None
+                if args is None:
+                    args = _load_json(raw) if raw else {}
                 if type(args) is not dict:
                     raise ValueError
                 data = (*self.identity, args)

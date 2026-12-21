@@ -283,6 +283,22 @@ class TerminalEvents(unittest.IsolatedAsyncioTestCase):
 
         self.assertIs(completed_tool_message(events), message)
         self.assertIs(await completed_tool_message_async(stream(events)), message)
+        large = {"v": "A" * 262144 + "🙂", "count": -9, "flag": True, "next": None}
+        raw = json.dumps(large)
+        block.input = large
+        for n in (255, 8192):
+            parts = []
+            for offset in range(0, len(raw), n):
+                parts.extend((fragment(raw[offset:offset + n]), event(type="input_json", snapshot={})))
+            sequence = events[:2] + parts + events[4:]
+            self.assertIs(completed_tool_message(sequence), message)
+            self.assertIs(await completed_tool_message_async(stream(sequence)), message)
+        for bad in [fragment(raw[:-1]), fragment(raw[:-1] + r',"\u0076":"other"}'),
+                    event(type="content_block_delta", index=0, delta=event(type="text_delta")),
+                    event(type="content_block_delta", index=1, delta=event(type="input_json_delta", partial_json=raw))]:
+            with self.assertRaises(MessageNotCompleted):
+                completed_tool_message(events[:2] + [bad] + events[4:])
+        block.input = {"v": [1, None, True]}
         cases = [events[:i] for i in range(len(events))]
         cases += [events[1:], events + [events[-1]], events + [event(type="error")],
                   events[:4] + events[5:], events[:5] + events[6:],
