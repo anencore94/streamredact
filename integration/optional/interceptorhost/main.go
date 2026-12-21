@@ -39,15 +39,21 @@ func main() {
 		switch os.Args[3] {
 		case "deny":
 			path, want, expected = "DEMO-123456", "", denied
-		case "missing":
+		case "card-deny":
+			path, want, expected = "4111111111111111", "", denied
+		case "card-mask":
+			path, want = "statement", "Card [REDACTED]"
+		case "missing", "error-message", "error-severity":
 			want, expected = "", denied
 		case "mask":
 			path, want = "secret", "found [REDACTED]"
 		case "embedded", "error":
 			path, want, expected = os.Args[3], "", withheld
+		case "conflicting-mask":
+			path, want, expected = "statement", "", withheld
 		case "missing-mask":
 			path, want, expected = "secret", "", withheld
-		case "clean":
+		case "clean", "warning":
 		default:
 			panic("unknown scenario")
 		}
@@ -72,15 +78,22 @@ func main() {
 	}{
 		{`{"name":"read","arguments":{"path":"public"}}`, true},
 		{`{"name":"read","arguments":{"path":"DEMO-12345\u0036"}}`, false},
+		{`{"name":"payments.submit","arguments":{"amount_minor":1234}}`, true},
+		{`{"name":"payments.submit","arguments":{"cvv2":"000"}}`, false},
+		{`{"name":"payments.submit","arguments":{"card":"4111 1111 1111 111\u0031"}}`, false},
 		{`{"name":"read","arguments":[]}`, false},
 	} {
 		res, err := invoke(validate.Name, i.PhaseRequest, tc.input)
 		check(err == nil && res.Validation != nil && res.Validation.Valid == tc.allow, "validation")
+		if !tc.allow {
+			check(len(res.Validation.Messages) == 1 && res.Validation.Messages[0].Severity == i.SeverityError, "blocking severity")
+		}
 	}
 	for _, tc := range []struct {
 		input, want string
 		changed     bool
 	}{
+		{"Card 4111111111111111", "Card [REDACTED]", true},
 		{"public", "public", false}, {"found DEMO-123456", "found [REDACTED]", true},
 	} {
 		body := fmt.Sprintf(`{"content":[{"type":"text","text":%q}]}`, tc.input)

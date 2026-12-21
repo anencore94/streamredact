@@ -64,6 +64,20 @@ func execute(ctx context.Context, ch *chain.Chain, phase i.InterceptionPhase, in
 	return r
 }
 
+// A chain may succeed with an inconsistent positive decision. Only accept
+// known nonblocking severities on both the result and individual messages.
+func approved(v *i.ValidationResult) bool {
+	if v == nil || !v.Valid || (v.Severity != "" && v.Severity != i.SeverityInfo && v.Severity != i.SeverityWarn) {
+		return false
+	}
+	for _, msg := range v.Messages {
+		if msg.Severity != i.SeverityInfo && msg.Severity != i.SeverityWarn {
+			return false
+		}
+	}
+	return true
+}
+
 // guardedRead connects to the target only after approval and exposes a single
 // text block. The host owns the request until dispatch and never retries.
 func guardedRead(ctx context.Context, ch *chain.Chain, endpoint, path string) (string, error) {
@@ -74,7 +88,7 @@ func guardedRead(ctx context.Context, ch *chain.Chain, endpoint, path string) (s
 	}
 	decision := pre.Results[0]
 	if decision.Interceptor != "streamredact-check" || decision.Type != i.TypeValidation ||
-		decision.Validation == nil || !decision.Validation.Valid || decision.Mutation != nil || pre.FinalPayload != nil {
+		!approved(decision.Validation) || decision.Mutation != nil || pre.FinalPayload != nil {
 		return "", denied
 	}
 

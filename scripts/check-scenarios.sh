@@ -24,6 +24,7 @@ STREAMREDACT_TEST_NATIVE_HOOK=1 "$root/scripts/check-installed-scenarios.sh" "$p
 "$root/scripts/check-python-first-run.sh" "$python"
 "$python" -I "$root/integration/optional/test_json_stream.py" -v
 "$python" -I "$root/integration/optional/test_interceptors.py" -v
+"$python" -I "$root/integration/optional/test_finance.py" -v
 "$python" -I "$root/integration/optional/test_dense_masking.py" -v
 "$python" -E -s "$root/integration/optional/test_native_hook.py" -v
 "$python" -I "$root/integration/optional/test_substrate.py" -v

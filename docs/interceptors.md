@@ -49,6 +49,9 @@ inside a compatible gateway. For raw JSON and SSE use the native Go relay.
 Run `python -I integration/optional/test_interceptors.py` against the installed
 wheel. Ten handler tests, six Python SDK tests and seven CPEX tests passed on Python 3.12. The [Go SDK probe](#go-interceptor-client) runs separately. See the [hook measurements](../benchmarks/mcp/README.md#decoded-hook-comparison).
 
+See the [finance control matrix](finance.md) for a payment host that validates
+approved terms, checks a trusted screening decision and verifies the masked receipt.
+
 ## Python SDK client
 
 Install the development checkout and the tested SDK with
@@ -426,6 +429,14 @@ app = policy.streamable_http_app(stateless_http=True, json_response=True)
 | --- | --- | --- | --- |
 | Draft example | `{method, params}` | `valid` | `modified`, `payload` |
 | Go SDK | `{name, arguments}` | `validation.valid` | `mutation.modified`, sanitized `mutation.payload` and `payload` |
+
+The pinned [Go chain](https://github.com/modelcontextprotocol/experimental-ext-interceptors/blob/b488d14e34564dbe4e325632bd73d5f29b25af78/go/sdk/interceptors/chain/chain.go#L221-L263)
+treats requests as receiving and responses as sending. The sample client
+pins one request validator and one response mutator. If adding request
+mutations on a sending client, validate the final bytes before dispatch.
+The [host](../integration/optional/interceptorhost/dispatch.go) also rejects
+an error severity on a positive verdict or one of its messages. A warning
+on a valid decision passes.
 
 Choose one extension per endpoint. The two advertise the same methods.
 The Go client decoded a missing validation record against the draft endpoint.
