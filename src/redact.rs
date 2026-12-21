@@ -8,7 +8,7 @@ mod fixed;
     target_endian = "little"
 ))]
 mod lane;
-mod screen;
+pub(crate) mod screen;
 #[cfg(all(
     target_arch = "aarch64",
     target_feature = "neon",

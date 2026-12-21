@@ -1,8 +1,11 @@
 """Acceptance tests for an operator comparing scanners before changing agent policy."""
 
+import csv
 import json
+import math
 import re
 import unittest
+from itertools import product
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -21,6 +24,22 @@ class ComparisonTests(unittest.TestCase):
         with (RESULTS / "fields.jsonl").open() as source:
             report = field_report.summarize(json.loads(line) for line in source)
         self.assertEqual(len(report), 180)
+
+    def test_window_comparisons(self):
+        for tag in ("v030", "before"):
+            remaining = set(product((1, 32, 128), (1024, 1 << 20), (1, 4),
+                                    fields.WORKLOADS, range(5), ("baseline", "candidate")))
+            with (RESULTS / f"windows-{tag}.csv").open() as source:
+                for row in csv.DictReader(source):
+                    key = (int(row["rules"]), int(row["bytes"]), int(row["workers"]),
+                           row["workload"], int(row["repeat"]), row["path"])
+                    self.assertIn(key, remaining)
+                    remaining.remove(key)
+                    for name in run.METRICS:
+                        self.assertTrue(math.isfinite(float(row[name])) and float(row[name]) >= 0)
+                    self.assertLessEqual(float(row["p50_us"]), float(row["p95_us"]))
+                    self.assertLessEqual(float(row["p95_us"]), float(row["p99_us"]))
+            self.assertFalse(remaining)
 
     def test_gateway_fields(self):
         for rules in (1, 32, 128):

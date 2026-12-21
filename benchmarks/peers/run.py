@@ -44,10 +44,10 @@ def scores(cases, verdicts):
     return result
 
 
-def native(engine, rules, **fields):
+def native(engine, rules, *, binary=BINARY, **fields):
     request = {"engine": engine, "profile": "custom" if rules else "coverage",
                "patterns": corpus.custom_rules(rules) if rules else corpus.COVERAGE, **fields}
-    result = subprocess.run([str(BINARY)], input=json.dumps(request), capture_output=True, text=True,
+    result = subprocess.run([str(binary)], input=json.dumps(request), capture_output=True, text=True,
                             timeout=180, env={**os.environ, "RAYON_NUM_THREADS": "1"})
     if result.returncode:
         raise RuntimeError(f"failed {engine} profile {rules}: {result.stderr[-500:]}")

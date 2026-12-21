@@ -102,3 +102,55 @@ fn identifier_layouts_follow_the_per_rule_oracle() {
         1
     );
 }
+
+#[test]
+fn dense_identifier_candidates_preserve_boundaries_and_the_first_hit() {
+    for sep in ["-", "_", ":", "/", "#"] {
+        for digits in [1, 6, 64] {
+            let a = format!(r"\bLab{sep}[0-9]{{{digits}}}\b");
+            let b = format!(r"\bDev{sep}[0-9]{{{digits}}}\b");
+            let names = [a.as_str(), b.as_str()];
+            for rules in [&names[..1], &names[..]] {
+                let fast = Policy::compile(rules, &[]).unwrap();
+                let reference = Policy::compile_reference(rules, &[]).unwrap();
+                let prefix = format!(" lAb{sep}{}", "0".repeat(digits - 1));
+                let miss = format!("{prefix}x{prefix}:{prefix}4_");
+                for length in [512, 16380, 16384, 32768, 65535] {
+                    let mut data = miss.repeat(length / miss.len() + 1).into_bytes();
+                    data.truncate(length);
+                    data.extend_from_slice(
+                        format!(" dev{sep}{}!{prefix}9", "8".repeat(digits)).as_bytes(),
+                    );
+                    let expected = reference.first_match(&data);
+                    assert!(expected.is_some());
+                    assert_eq!(fast.first_match(&data), expected);
+                    for chunk in [255, 16384, 32769, data.len()] {
+                        assert_eq!(scan(&fast, &data, chunk), expected);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn single_identifier_keeps_the_first_duplicate_and_rejects_wrong_prefixes() {
+    let rules = [r"\bLab-[0-9]{3}\b", r"\blAB-[0-9]{3}\b"];
+    for n in [1, 2] {
+        let p = Policy::compile(&rules[..n], &[]).unwrap();
+        let reference = Policy::compile_reference(&rules[..n], &[]).unwrap();
+        let mut data = b" Tag-123 lab-19x LAB-19: LAB-19? ".repeat(128);
+        assert_eq!(p.first_match(&data), None);
+        let start = data.len();
+        data.extend_from_slice(b"LaB-002");
+        let expected = Some(Hit {
+            rule: 0,
+            start,
+            end: data.len(),
+        });
+        assert_eq!(reference.first_match(&data), expected);
+        for size in [1, 256, 4096, data.len()] {
+            assert_eq!(scan(&p, &data, size), expected);
+        }
+    }
+}
