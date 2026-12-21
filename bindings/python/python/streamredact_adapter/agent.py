@@ -118,6 +118,10 @@ def _result_fields(content):
     if not isinstance(content, str):
         raise _UnsupportedInput("expected text tool output")
     yield content
+    yield from _decoded_result_fields(content)
+
+
+def _decoded_result_fields(content):
     # Source files and compiler output can also begin with brackets or quotes.
     if content.lstrip().startswith(("{", "[", '"')):
         try:

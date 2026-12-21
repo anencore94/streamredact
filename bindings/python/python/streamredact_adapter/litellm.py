@@ -12,7 +12,7 @@ from ._chat_policy import (
     UNSUPPORTED_FIELDS as UNSUPPORTED_FIELDS,
     inspect_messages,
 )
-from .agent import AgentPolicy, _call_fields, _identifier, _json_fields
+from .agent import AgentPolicy, _call_fields, _decoded_result_fields, _identifier, _json_fields, _result_fields
 from .rules import _compile_rules
 
 
@@ -152,10 +152,10 @@ class StreamRedactGuardrail(CustomGuardrail):
         )
 
     async def apply_guardrail(self, inputs, request_data, input_type, logging_obj=None):
-        if self.join_results and input_type == "request":
+        if input_type == "request" and (self.join_results or isinstance(request_data, dict)):
             # Use original item boundaries, never the flattened list of extracted text.
             try:
-                for group in _result_groups(request_data):
+                for group in _result_groups(request_data, self.join_results):
                     hit = self.rules.first(group.encode("utf-8"))
                     if hit is not None:
                         self._deny(input_type, hit[0])
@@ -263,16 +263,36 @@ def _runs(items, key, kind, payload):
         yield "".join(run)
 
 
-def _result_groups(data):
+def _result_sources(data):
     if not isinstance(data, dict):
         raise ValueError
     items = data.get("input")
     if isinstance(items, list):
-        yield from _runs(items, "type", "function_call_output", "output")
+        yield items, "type", "function_call_output", "output"
     messages = data.get("messages")
     if isinstance(messages, list):
-        yield from _runs(messages, "role", "tool", "content")
+        yield messages, "role", "tool", "content"
         for message in messages:
             blocks = _field(message, "content")
             if _field(message, "role") == "user" and isinstance(blocks, list):
-                yield from _runs(blocks, "type", "tool_result", "content")
+                yield blocks, "type", "tool_result", "content"
+
+
+def _result_groups(data, join=True):
+    """Decoded tool fields plus optional original-boundary concatenations."""
+    for source in _result_sources(data):
+        items, key, kind, payload = source
+        for item in items:
+            if _field(item, key) != kind:
+                continue
+            value = _field(item, payload)
+            parts = value if isinstance(value, list) else [value]
+            for part in parts:
+                text = part if isinstance(part, str) else _field(part, "text")
+                if isinstance(text, str):
+                    # The regular text path handles the raw field. A decoded
+                    # match must deny because rewriting it could change JSON.
+                    yield from _decoded_result_fields(text)
+        if join:
+            for group in _runs(*source):
+                yield from _result_fields(group)
