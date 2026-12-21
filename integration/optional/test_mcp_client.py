@@ -7,14 +7,15 @@ import unittest
 from contextlib import contextmanager
 
 import uvicorn
-from mcp import Client
+from mcp import Client, MCPError
 from mcp.server.mcpserver import MCPServer
+from mcp.types import CallToolResult, TextContent
 from streamredact_adapter.interceptors import Interceptors
 
 
 @contextmanager
-def service():
-    server = MCPServer("reader")
+def service(middleware=None):
+    server = MCPServer("reader", middleware=middleware)
     calls = []
     posts = []
 
@@ -22,6 +23,10 @@ def service():
     def read(path: str) -> str:
         """Read a synthetic file."""
         calls.append(path)
+        if path == "error":
+            raise RuntimeError("synthetic failure DEMO-123456")
+        if path == "embedded":
+            return r'{"note":"DEMO-12345\u0036"}'
         return "found DEMO-123456" if path == "secret" else "ok"
 
     app = server.streamable_http_app(stateless_http=True, json_response=True)
@@ -60,6 +65,55 @@ def service():
 
 
 class ClientTests(unittest.IsolatedAsyncioTestCase):
+    async def test_server_middleware_protects_unmodified_client(self):
+        hooks = Interceptors([r"DEMO-[0-9]{6}"])
+        with service([hooks.server_middleware]) as (url, posts, calls):
+            async with Client(url) as client:
+                self.assertEqual((await client.list_tools()).tools[0].name, "read")
+                start = len(posts)
+                for path in ("DEMO-123456", r'{"path":"DEMO-12345\u0036"}'):
+                    with self.assertRaises(MCPError) as error:
+                        await client.call_tool("read", {"path": path})
+                    self.assertEqual(error.exception.code, -32000)
+                    self.assertNotIn("DEMO", str(error.exception))
+                    self.assertEqual(calls, [])
+                # The service receives both requests. Only the tool stays idle.
+                self.assertEqual(len(posts) - start, 2)
+                masked = await client.call_tool("read", {"path": "secret"})
+                self.assertEqual(masked.content[0].text, "found [REDACTED]")
+                self.assertNotIn("DEMO-", masked.model_dump_json())
+                for path in ("error", "embedded"):
+                    with self.assertRaises(MCPError) as error:
+                        await client.call_tool("read", {"path": path})
+                    self.assertEqual(error.exception.code, -32000)
+                    self.assertNotIn("DEMO", str(error.exception))
+                    self.assertNotIn("synthetic failure", str(error.exception))
+                clean = await client.call_tool("read", {"path": "clean"})
+                self.assertEqual(clean.content[0].text, "ok")
+                self.assertEqual(calls, ["secret", "error", "embedded", "clean"])
+
+    async def test_structured_server_result_and_metadata(self):
+        hooks = Interceptors([r"DEMO-[0-9]{6}"])
+        server = MCPServer("structured", middleware=[hooks.server_middleware])
+        original = CallToolResult(
+            content=[TextContent(type="text", text="DEMO-123456")],
+            structured_content={"rows": ["ID DEMO-123456", "DEMO-12345x"]},
+            meta={"source": "DEMO-123456"},
+        )
+
+        @server.tool()
+        def report() -> CallToolResult:
+            """Return a structured report."""
+            return original
+
+        async with Client(server) as client:
+            clean = await client.call_tool("report", {})
+            self.assertEqual(clean.content[0].text, "[REDACTED]")
+            self.assertEqual(clean.structured_content, {"rows": ["ID [REDACTED]", "DEMO-12345x"]})
+            self.assertEqual(clean.meta["source"], "[REDACTED]")
+            self.assertNotIn("DEMO-123456", clean.model_dump_json())
+            self.assertEqual(original.content[0].text, "DEMO-123456")
+
     async def test_guard_before_http_and_mask_on_return(self):
         hooks = Interceptors([r"DEMO-[0-9]{6}"])
         with service() as (url, posts, calls):

@@ -140,3 +140,28 @@ class Interceptors:
             "name": "streamredact-mask", "event": message.method, "phase": "response",
             "payload": result,
         })["payload"]
+
+    async def server_middleware(self, ctx, call_next):
+        """Guard Python SDK 2.4 tools/call before handler validation and on return."""
+        if ctx.method != "tools/call":
+            return await call_next(ctx)
+
+        from mcp import MCPError
+        from mcp.types import CallToolResult
+
+        async def dispatch(message):
+            result = await call_next(message)
+            if isinstance(result, dict):
+                result = CallToolResult.model_validate(result)
+            # Tool failures can include exception strings or raw input.
+            if (not isinstance(result, CallToolResult) or result.is_error
+                    or result.result_type != "complete"):
+                raise ValueError("unsupported tool result")
+            return result.model_dump(mode="json", by_alias=True, exclude_none=True)
+
+        try:
+            if ctx.params is None or ctx.request_id is None:
+                raise ValueError("expected a tool request")
+            return await self.middleware(ctx, dispatch)
+        except Exception:
+            raise MCPError(-32000, "Tool request or result denied") from None

@@ -2,7 +2,7 @@
 
 Development checkout. This in-process adapter implements a narrow subset of
 the [experimental SEP-2624 proposal](https://github.com/modelcontextprotocol/experimental-ext-interceptors/blob/main/docs/sep.md).
-It has no dependency on CPEX, LiteLLM or an MCP SDK. It does not negotiate
+The core handlers have no dependency on CPEX, LiteLLM or an MCP SDK. The adapter does not negotiate
 capabilities, serve a transport or implement a full interceptor host.
 
 Install the checkout with `python -m pip install ./bindings/python`. Register
@@ -87,3 +87,65 @@ The [loopback test](../integration/optional/test_mcp_client.py) counts POSTs
 and body bytes after discovery, then mixes allowed, denied and masked calls
 on one client. It exercises the Python SDK over Streamable HTTP. Independent
 SEP-2624 extension negotiation remains unverified.
+
+## Python SDK server
+
+Use the server hook when you operate the tool service and callers cannot
+install a plugin. Install the development checkout with
+`python -m pip install ./bindings/python 'mcp==2.4.0'`. Save this example
+as `demo_server.py` and run `python demo_server.py`. It uses an in-process
+SDK connection with an ordinary client and synthetic data.
+
+```python
+import asyncio
+
+from mcp import Client, MCPError
+from mcp.server.mcpserver import MCPServer
+from streamredact_adapter.interceptors import Interceptors
+
+hooks = Interceptors([r"DEMO-[0-9]{6}"])
+server = MCPServer("reports", middleware=[hooks.server_middleware])
+calls = []
+
+@server.tool()
+def report(query: str) -> str:
+    """Return a synthetic report."""
+    calls.append(query)
+    return "record DEMO-123456"
+
+async def main():
+    async with Client(server) as client:
+        try:
+            await client.call_tool("report", {"query": "DEMO-123456"})
+        except MCPError as exc:
+            assert exc.code == -32000
+        else:
+            raise AssertionError("expected denial")
+        assert calls == []
+        result = await client.call_tool("report", {"query": "public"})
+        assert calls == ["public"]
+        assert result.content[0].text == "record [REDACTED]"
+        print(result.content[0].text)
+
+asyncio.run(main())
+```
+
+| Where the check runs | What happens to a denied request |
+| --- | --- |
+| Client middleware | The tool server receives zero additional HTTP requests or body bytes. |
+| Server middleware | The server receives the request. The tool handler does not run. |
+| Both | The client can stop transmission. The server checks calls from other clients too. |
+
+Register the server guard last, inside trusted request transformations.
+It checks the decoded request before SDK parameter validation. The handler
+owns validation of defaults, derived values, authorization and side effects.
+The hook masks text blocks, structured data and metadata on complete successful
+tool results. Only use schemas that allow the replacement string. A handler
+failure, unsupported result or denied call produces the same generic MCP
+error. Treat that error as terminal because the tool may already have run.
+
+The SDK may log errors or emit progress before the hook receives the final
+result. Apply separate logging and notification controls. Keep transport
+size limits and authentication in place. This example targets the provisional
+SDK 2.4.0 middleware interface. The [HTTP and in-process tests](../integration/optional/test_mcp_client.py)
+exercise both placements.
