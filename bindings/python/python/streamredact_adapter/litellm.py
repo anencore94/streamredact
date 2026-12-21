@@ -155,10 +155,9 @@ class StreamRedactGuardrail(CustomGuardrail):
         if input_type == "request" and (self.join_results or isinstance(request_data, dict)):
             # Use original item boundaries, never the flattened list of extracted text.
             try:
-                for group in _result_groups(request_data, self.join_results):
-                    hit = self.rules.first(group.encode("utf-8"))
-                    if hit is not None:
-                        self._deny(input_type, hit[0])
+                rule = _result_rule(self.rules, request_data, self.join_results)
+                if rule is not None:
+                    self._deny(input_type, rule)
             except (TypeError, ValueError):
                 raise GuardrailRaisedException(guardrail_name=self.guardrail_name,
                                               message="Unsupported DLP tool result") from None
@@ -278,8 +277,8 @@ def _result_sources(data):
                 yield blocks, "type", "tool_result", "content"
 
 
-def _result_groups(data, join=True):
-    """Decoded tool fields plus optional original-boundary concatenations."""
+def _result_rule(rules, data, join):
+    """Check decoded tool fields and optional original-boundary concatenations."""
     for source in _result_sources(data):
         items, key, kind, payload = source
         for item in items:
@@ -292,7 +291,20 @@ def _result_groups(data, join=True):
                 if isinstance(text, str):
                     # The regular text path handles the raw field. A decoded
                     # match must deny because rewriting it could change JSON.
-                    yield from _decoded_result_fields(text)
+                    if rules.code is None and type(text) is str and text.startswith("{"):
+                        hits = rules.scanner._result_rules(text)
+                        if hits is not None:
+                            if hits:
+                                return rules.names[hits[0]]
+                            continue
+                    for field in _decoded_result_fields(text):
+                        hit = rules.first(field.encode("utf-8"))
+                        if hit is not None:
+                            return hit[0]
         if join:
             for group in _runs(*source):
-                yield from _result_fields(group)
+                for field in _result_fields(group):
+                    hit = rules.first(field.encode("utf-8"))
+                    if hit is not None:
+                        return hit[0]
+    return None

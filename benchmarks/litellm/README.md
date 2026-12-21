@@ -161,3 +161,9 @@ The [live proxy test](../../integration/optional/test_dense_masking.py)
 separately checks that a protected fragment after 32,768 regex matches
 blocks the request without sending any provider bytes. The gateway can
 deny on the code hit before building replacements or audit names.
+
+### Tool result history
+
+Run `LITELLM_LOCAL_MODEL_COST_MAP=True python -I benchmarks/litellm/results.py` with each release-mode wheel installed in the same environment. The [callback benchmark](results.py) submits a Chat tool message and its extracted text to the decorated unified hook. It checks the verdict and unchanged clean output on every call. It excludes HTTP, extraction, model calls and policy compilation.
+
+On Apple M2, Python 3.12.11 and LiteLLM 1.113.0, the [reference decoder at 94f6c90](results-before.csv) and [native flat string map path](results-after.csv) ran consecutively with one caller, 10 warmups and 200 samples per case. Both files include wall p50/p95/p99 and mean process CPU time in microseconds. The 1 MiB clean near miss fell from 880 to 88 µs median. A final escaped match fell from 826 to 92 µs and repeated matches from 812 to 54 µs. The 64 B cases went from 13–15 to 9–10 µs. A long run of escaped newlines still uses the reference decoder and rose from 978 to 1,007 µs median and 1,108 to 1,217 µs p99 in this run. Retest tail latency under your own traffic.
