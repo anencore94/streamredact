@@ -263,3 +263,41 @@ LITELLM_LOCAL_MODEL_COST_MAP=True LITELLM_TELEMETRY=False \
   python -I benchmarks/litellm/text_fields.py > text-fields.csv
 python -I integration/optional/test_dense_masking.py -v
 ```
+
+### Fixed-width identifiers
+
+When a whole policy uses the same ID layout, the scanner can search for
+the delimiter and verify only plausible candidates. Each end can require
+an ASCII word boundary independently. Mixed boundary requirements keep
+the general regex matcher. The Python hook now decodes the masked output
+straight into a Python string, skipping the temporary Python bytes object.
+
+These are sequential local wheel measurements on Apple M2, CPython 3.12.11
+and LiteLLM 1.113.0. Each cell is p50 in µs on a 1 MiB field. The columns
+isolate the scanner change from the Python conversion.
+
+| Workload | Before (12de102) | Scanner only (540683f) | Both |
+| --- | ---: | ---: | ---: |
+| Request mask, clean | 23.833 | 23.917 | 23.834 |
+| Request mask, late hit | 121.917 | 122.583 | 100.625 |
+| Request mask, 8,192 hits | 824.125 | 357.042 | 327.333 |
+| Request mask, Unicode and late hit | 977.792 | 977.459 | 977.416 |
+| Audit, one rule, 32,768 hits | 3140.396 | 1157.042 | 1157.624 |
+| Audit, 16 rules, 32,768 hits | 2655.208 | 1614.396 | 1613.250 |
+
+For the dense request mask, p99 fell from 890.209 to 376.833 µs and
+peak traced Python allocations fell from 2,245,682 to 1,124,319 bytes.
+The 256 B clean mask barely changed (10.708 to 10.792 µs), and dense
+256 B p99 rose from 16.083 to 16.458 µs. These single-process callback
+numbers exclude network time and do not measure concurrent throughput.
+
+Use the decoded text commands above for the right-boundary policy
+`DEMO-[0-9]{6}\b`. For unanchored IDs, run
+`python -I benchmarks/litellm/named_mask.py` on each wheel. This second
+workload checks every returned rule name and marker over 100 timed calls
+after five warmups. It does not use the private gateway conversion.
+
+| Raw measurements | Before | Scanner only | Both |
+| --- | --- | --- | --- |
+| [24 callback cases](text_fields.py) | [CSV](boundaries-masked-before.csv) | [CSV](boundaries-masked-ids.csv) | [CSV](boundaries-masked-pyo.csv) |
+| [18 audit cases](named_mask.py) | [CSV](boundaries-report-before.csv) | [CSV](boundaries-report-ids.csv) | [CSV](boundaries-report-pyo.csv) |

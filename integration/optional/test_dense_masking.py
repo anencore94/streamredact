@@ -23,6 +23,16 @@ class DenseMasking(unittest.TestCase):
         with self.assertRaises(ValueError):
             rules.scanner._mask_gateway(VALUE, [])
 
+    def test_gateway_returns_text_directly_and_keeps_replacement_decoding(self):
+        rules = NamedRules({"dlp_patterns": [PATTERN]})
+        self.assertIsNone(rules.scanner._mask_gateway("clean", [b"marker"]))
+        for marker in (b"", b"\x00", "비공개".encode(), b"\xff"):
+            output = rules.scanner._mask_gateway(VALUE + "!", [marker])
+            self.assertIsInstance(output, str)
+            self.assertEqual(output, marker.decode("utf-8", errors="replace") + "!")
+        split = NamedRules({"dlp_patterns": [r"\xF0"]})
+        self.assertEqual(split.mask_for_gateway("🙂")[0], split.mask("🙂")[0])
+
     def test_named_masks_match_restart_semantics(self):
         rng = random.Random(20261221)
         settings = {"dlp_patterns": ["ab", "abc", r"\bc", r"4[0-9]{15}", PATTERN],

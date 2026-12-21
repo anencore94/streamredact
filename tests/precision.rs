@@ -154,3 +154,48 @@ fn single_identifier_keeps_the_first_duplicate_and_rejects_wrong_prefixes() {
         }
     }
 }
+
+#[test]
+fn optional_identifier_boundaries_match_regex_for_every_neighbor_byte() {
+    for left in ["", r"\b"] {
+        for right in ["", r"\b"] {
+            let a = format!(r"{left}Lab-[0-9]{{3}}{right}");
+            let b = format!(r"{left}Dev-[0-9]{{3}}{right}");
+            let rules = [a.as_str(), b.as_str()];
+            for n in [1, 2] {
+                let fast = Policy::compile(&rules[..n], &[]).unwrap();
+                let reference = Policy::compile_reference(&rules[..n], &[]).unwrap();
+                for neighbor in 0..=u8::MAX {
+                    for (before, after) in [(neighbor, b'.'), (b'.', neighbor)] {
+                        let mut text = *b".lAB-123. DeV-456 Lab-789";
+                        text[0] = before;
+                        text[8] = after;
+                        let expected = reference.first_match(&text);
+                        assert_eq!(fast.first_match(&text), expected);
+                        assert_eq!(scan(&fast, &text, 4), expected);
+                    }
+                }
+                let mut data = vec![b'x'; 16380];
+                data.extend_from_slice(b"lab-1234dev-2345 LAB-789!");
+                assert_eq!(scan(&fast, &data, 16384), reference.first_match(&data));
+            }
+        }
+    }
+}
+
+#[test]
+fn mixed_boundaries_preserve_the_eligible_rule_at_a_tie() {
+    let rules = [r"\bLab-[0-9]{3}\b", r"Lab-[0-9]{3}\b", r"Lab-[0-9]{3}"];
+    let policy = Policy::compile(&rules, &[]).unwrap();
+    for (text, rule) in [(" Lab-123!", 0), ("xLab-123!", 1), ("xLab-1234", 2)] {
+        let hit = policy.first_match(text.as_bytes()).unwrap();
+        assert_eq!(
+            hit,
+            Hit {
+                rule,
+                start: 1,
+                end: 8
+            }
+        );
+    }
+}

@@ -4,10 +4,10 @@ mod json_stream;
 mod tool_arguments;
 
 use pyo3::{
-    exceptions::{PyRuntimeError, PyValueError},
+    exceptions::{PyRuntimeError, PyUnicodeDecodeError, PyValueError},
     marker::Ungil,
     prelude::*,
-    types::{PyBytes, PyBytesMethods},
+    types::{PyBytes, PyBytesMethods, PyString},
 };
 use std::sync::Arc;
 use streamredact::{CodeIndex as NativeIndex, CodeScan, Hit, Policy, Scan};
@@ -140,15 +140,26 @@ impl Scanner {
     }
 
     /// Borrow Python UTF-8 and skip the audit list for the LiteLLM request path.
-    fn _mask_gateway(
+    fn _mask_gateway<'py>(
         &self,
-        py: Python<'_>,
+        py: Python<'py>,
         text: &str,
         markers: Vec<Bound<'_, PyBytes>>,
-    ) -> PyResult<Option<Vec<u8>>> {
-        Ok(self
-            .mask_named::<false>(py, text.as_bytes(), markers)?
-            .map(|(output, _)| output))
+    ) -> PyResult<Option<Bound<'py, PyString>>> {
+        let Some((output, _)) = self.mask_named::<false>(py, text.as_bytes(), markers)? else {
+            return Ok(None);
+        };
+        // Decode directly into the Python result, avoiding both an intermediate
+        // bytes object and a second UTF-8 validation pass in Rust.
+        match PyString::from_bytes(py, &output) {
+            Ok(value) => Ok(Some(value)),
+            Err(error) if error.is_instance_of::<PyUnicodeDecodeError>(py) => {
+                // Preserve replacement decoding for partial UTF-8 matches.
+                let repaired = String::from_utf8_lossy(&output);
+                PyString::from_bytes(py, repaired.as_bytes()).map(Some)
+            }
+            Err(error) => Err(error),
+        }
     }
 
     fn _first_text(&self, py: Python<'_>, text: &str) -> Option<HitTuple> {
