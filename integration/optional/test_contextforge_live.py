@@ -89,7 +89,9 @@ if __name__ == "__main__":
                                                port=int(sys.argv[2]), log_level="warning"))
 
         def stop_on_eof():
-            sys.stdin.read()
+            # Forked sandbox workers close sys.stdin during bootstrap. A
+            # blocking buffered read holds its Python lock across fork.
+            os.read(sys.stdin.fileno(), 1)
             gateway.should_exit = True
 
         threading.Thread(target=stop_on_eof, daemon=True).start()
