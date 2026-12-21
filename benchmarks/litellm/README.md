@@ -44,7 +44,7 @@ The other route names are `python`, `front-chat`, `front-responses` and `front-r
 
 See the [0.2.0 local macOS results](../results/litellm-macos-0.2.0/README.md) and [earlier Ubuntu results](../results/litellm-tool-arguments/README.md) for separate comparisons with the original decoder.
 
-The agent pre-call hook checks the function name, validates its arguments, then scans the original JSON text and each decoded key and value in order. A 1 MiB plain string in a function call used to spend most of its time in CPython's JSON decoder. The Python binding now recognizes objects with up to 16 unique string keys and string values in Rust. Unescaped spans borrow the input during parsing. Escaped strings use the same escape decoder as the streaming Chat parser. More than 32 escapes in a string, more members, nested values, duplicate decoded keys, malformed input and unpaired surrogates defer to the original validator. Matching, normalization and code or signal policies still use the same fields.
+The agent pre-call hook checks the function name, validates its arguments, then scans the original JSON text and each decoded key and value in order. A 1 MiB plain string in a function call used to spend most of its time in CPython's JSON decoder. The Python binding now recognizes objects with up to 16 unique string keys and string values in Rust. Unescaped spans borrow the input during parsing. Escaped strings use the same escape decoder as the streaming Chat parser. More than 32 Unicode escapes in a string, more members, nested values, duplicate decoded keys, malformed input and unpaired surrogates defer to the original validator. Matching, normalization and code or signal policies still use the same fields.
 
 The **Profile and compare two installed LiteLLM hooks** job builds baseline revision `de550c726c165139ff20a80eeec0aeb1324338d6` and the tested revision in separate directories on the same runner. Both use Python 3.12, LiteLLM 1.115.0.dev1 and the same dependency installation. The comparison first runs the same live provider assertions and differential field-order tests against both builds. Two timed passes alternate the build order (before/after, after/before). Both builds use the same shuffled case order in each pass. Full runs take 128 measured calls per pass after eight warm-up calls per fixture. Timing covers successful and denied pre-call hooks, including UTF-8 conversion and the Rust matcher. Pure-hook values are absolute elapsed times on prebuilt requests. The async pass-through is a separate control.
 
@@ -166,4 +166,18 @@ deny on the code hit before building replacements or audit names.
 
 Run `LITELLM_LOCAL_MODEL_COST_MAP=True python -I benchmarks/litellm/results.py` with each release-mode wheel installed in the same environment. The [callback benchmark](results.py) submits a Chat tool message and its extracted text to the decorated unified hook. It checks the verdict and unchanged clean output on every call. It excludes HTTP, extraction, model calls and policy compilation.
 
-On Apple M2, Python 3.12.11 and LiteLLM 1.113.0, the [reference decoder at 94f6c90](results-before.csv) and [native flat string map path](results-after.csv) ran consecutively with one caller, 10 warmups and 200 samples per case. Both files include wall p50/p95/p99 and mean process CPU time in microseconds. The 1 MiB clean near miss fell from 880 to 88 µs median. A final escaped match fell from 826 to 92 µs and repeated matches from 812 to 54 µs. The 64 B cases went from 13–15 to 9–10 µs. A long run of escaped newlines still uses the reference decoder and rose from 978 to 1,007 µs median and 1,108 to 1,217 µs p99 in this run. Retest tail latency under your own traffic.
+On Apple M2, Python 3.12.11 and LiteLLM 1.113.0, the [reference decoder at 94f6c90](results-before.csv) and [native flat string map path](results-after.csv) ran consecutively with one caller, 10 warmups and 200 samples per case. Both files include wall p50/p95/p99 and mean process CPU time in microseconds. The 1 MiB clean near miss fell from 880 to 88 µs median. A final escaped match fell from 826 to 92 µs and repeated matches from 812 to 54 µs. The 64 B cases went from 13–15 to 9–10 µs. At that revision, a long run of escaped newlines used the reference decoder and rose from 978 to 1,007 µs median and 1,108 to 1,217 µs p99 in this run. Retest tail latency under your own traffic.
+
+### Dense JSON escapes
+
+On the same M2 setup, install the baseline wheel at `bc551c6`, the candidate twice, then the baseline again. Run the expanded [results.py](results.py) from this checkout in a fresh process after each install. The [four runs](escape-runs.csv) include 10 warmups and 200 timed calls per case per run. The table reports the mean of the two run medians for each wheel, in µs.
+
+| 1 MiB tool result | Baseline | Candidate |
+| --- | ---: | ---: |
+| Repeated escaped newlines | 1,040 | 224 |
+| Tab-separated rows | 1,684 | 1,199 |
+| Quoted log lines | 1,506 | 1,090 |
+| Mixed short escapes then a protected value | 1,515 | 588 |
+| Repeated Unicode escapes | 841 | 859 |
+
+The Rust decoder consumes adjacent short escapes together. Long Unicode escape sequences still fall back to Python. The 64 B clean control went from 9.68 to 9.75 µs. Tail latency varied between runs, particularly for tab-separated rows. These measurements cover the callback with a single caller. The [proxy tests](../../integration/test_litellm_unified.py) separately verify dispatch and blocking over HTTP.

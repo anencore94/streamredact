@@ -202,6 +202,29 @@ class AgentPolicyTests(unittest.TestCase):
 # The paired benchmark runs AgentPolicyTests on both wheels. This private
 # native entry point exists only on the candidate wheel.
 class NativeToolVerdictTests(unittest.TestCase):
+    def test_dense_escape_fields_match_reference(self):
+        from streamredact_native.streamredact_native import _tool_string_fields
+
+        scanner = Scanner([r"\bDEMO-[0-9]{6}\b"])
+        rng = random.Random(20261221)
+        atoms = [r"\n", r"\r", r"\t", r"\f", r"\b", r"\\", r"\/", r'\"', "🙂", "line"]
+        for width in (31, 32, 33, 512, 65536):
+            run = "".join(rng.choices(atoms, k=width))
+            for suffix, hits in [(r" DEMO-12345\u0036", [0]), (" DEMO-12345X", [])]:
+                text = '{"note":"' + run + suffix + '"}'
+                self.assertEqual(_tool_string_fields(text), ["note", json.loads(text)["note"]])
+                self.assertEqual(scanner._tool_rules("read", text), hits)
+                self.assertEqual(scanner._result_rules(text), hits)
+            for bad in (r"\q", "\\한", "\\", "\x01", r"\uD800"):
+                self.assertIsNone(_tool_string_fields('{"note":"' + run + bad + '"}'))
+        for byte in range(128):
+            text = '{"x":"\\' + chr(byte) + '"}'
+            try:
+                expected = ["x", json.loads(text)["x"]]
+            except json.JSONDecodeError:
+                expected = None
+            self.assertEqual(_tool_string_fields(text), expected, repr(text))
+
     def test_borrowed_argument_crosses_windows(self):
         scanner = Scanner([r"\bDEMO-[0-9]{6}\b", r"\bALTERNATE\b"])
         for width in (16384, 32768, 1048576):

@@ -1,6 +1,6 @@
 //! Recognize flat JSON string maps. Anything outside this subset goes through
 //! the adapter's full JSON decoder, including duplicate keys or unpaired surrogates.
-use crate::json_escape::Escape;
+use crate::json_escape::{Escape, short_escape};
 use memchr::memchr2;
 use std::borrow::Cow;
 
@@ -11,7 +11,7 @@ fn whitespace(s: &str) -> &str {
 fn string(input: &str) -> Option<(Cow<'_, str>, &str)> {
     let mut s = input.strip_prefix('"')?;
     let mut decoded: Option<String> = None;
-    let mut escapes = 0;
+    let mut unicode_escapes = 0;
     loop {
         let end = memchr2(b'"', b'\\', s.as_bytes())?;
         let (span, rest) = s.split_at(end);
@@ -34,24 +34,30 @@ fn string(input: &str) -> Option<(Cow<'_, str>, &str)> {
             };
             return Some((text, tail));
         }
-        // Let the reference decoder handle escape-dense strings in one pass.
-        // Avoid copying a long prefix only to abandon it on an escape-heavy
-        // tail. Extra backslashes may be literal or in later fields. In either
-        // case the reference decoder preserves the same semantics.
-        if escapes == 0
-            && span.len() >= 65536
-            && memchr::memchr_iter(b'\\', rest.as_bytes())
-                .nth(32)
-                .is_some()
-        {
-            return None;
-        }
-        if escapes == 32 {
-            return None;
-        }
-        escapes += 1;
-        let buf = decoded.get_or_insert_with(String::new);
+        let buf = decoded.get_or_insert_with(|| {
+            // Reserve through the next quote, not the entire remaining object.
+            let tail = memchr::memchr(b'"', rest.as_bytes()).unwrap_or(rest.len());
+            String::with_capacity(span.len() + tail)
+        });
         buf.push_str(span);
+        // Consume adjacent short escapes together without restarting the
+        // delimiter search for every escaped byte.
+        s = rest;
+        while let [b'\\', byte, ..] = s.as_bytes() {
+            if *byte == b'u' {
+                break;
+            }
+            buf.push(short_escape(*byte)?);
+            s = &s[2..];
+        }
+        if !s.starts_with('\\') {
+            continue;
+        }
+        if unicode_escapes == 32 {
+            return None;
+        }
+        unicode_escapes += 1;
+        let rest = s;
         let mut escape = Escape::AfterSlash;
         let mut bytes = rest[1..].bytes();
         loop {
@@ -94,6 +100,20 @@ pub(crate) fn fields(input: &str) -> Option<Vec<Cow<'_, str>>> {
 #[cfg(test)]
 mod tests {
     use super::fields;
+
+    #[test]
+    fn dense_short_escapes_keep_validation_and_key_identity() {
+        let run = r#"\n\t\\\"\/"#.repeat(128);
+        let object = format!(r#"{{"x":"{run}\ud83d\ude00"}}"#);
+        let decoded = fields(&object).unwrap();
+        assert_eq!(decoded[1], "\n\t\\\"/".repeat(128) + "😀");
+        for tail in [r"\q", r"\uDC00", "\\한", "\x01", "\\"] {
+            let bad = format!(r#"{{"x":"{run}{tail}"}}"#);
+            assert!(fields(&bad).is_none());
+        }
+        let duplicate = format!(r#"{{"{run}a":"x","{run}\u0061":"y"}}"#);
+        assert!(fields(&duplicate).is_none());
+    }
 
     #[test]
     fn returns_ordered_decoded_fields_only_for_unambiguous_plain_objects() {

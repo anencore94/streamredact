@@ -27,15 +27,7 @@ impl Escape {
         *self = match *self {
             Self::AfterSlash if byte == b'u' => Self::hex(None),
             Self::AfterSlash => {
-                decoded = Some(match byte {
-                    b'"' | b'/' | b'\\' => char::from(byte),
-                    b'b' => '\x08',
-                    b'f' => '\x0c',
-                    b'n' => '\n',
-                    b'r' => '\r',
-                    b't' => '\t',
-                    _ => return Err(()),
-                });
+                decoded = Some(short_escape(byte).ok_or(())?);
                 Self::None
             }
             Self::Hex { digits, unit, high } => {
@@ -68,4 +60,22 @@ impl Escape {
         };
         Ok(decoded)
     }
+}
+
+/// A short JSON escape never decodes to NUL, so zero denotes an invalid code.
+pub(super) fn short_escape(byte: u8) -> Option<char> {
+    const TABLE: [u8; 256] = {
+        let mut codes = [0; 256];
+        codes[b'"' as usize] = b'"';
+        codes[b'/' as usize] = b'/';
+        codes[b'\\' as usize] = b'\\';
+        codes[b'b' as usize] = 8;
+        codes[b'f' as usize] = 12;
+        codes[b'n' as usize] = b'\n';
+        codes[b'r' as usize] = b'\r';
+        codes[b't' as usize] = b'\t';
+        codes
+    };
+    let value = TABLE[byte as usize];
+    (value != 0).then_some(char::from(value))
 }
