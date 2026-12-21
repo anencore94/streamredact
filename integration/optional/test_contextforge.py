@@ -8,6 +8,9 @@ from cpex.framework import (
 from streamredact_adapter.contextforge import StreamRedactPlugin
 
 
+CONFIG = Path(__file__).resolve().parents[2] / "examples/mcp/contextforge.yaml"
+
+
 class Hooks(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.context = PluginContext(global_context=GlobalContext(request_id="demo"))
@@ -17,8 +20,7 @@ class Hooks(unittest.IsolatedAsyncioTestCase):
             config={"dlp_patterns": ["DEMO-[0-9]{6}"]}))
 
     async def test_manager(self):
-        config = Path(__file__).resolve().parents[2] / "examples/mcp/contextforge.yaml"
-        manager = PluginManager(str(config))
+        manager = PluginManager(str(CONFIG))
         await manager.initialize()
         self.addAsyncCleanup(manager.shutdown)
         context = GlobalContext(request_id="managed")
