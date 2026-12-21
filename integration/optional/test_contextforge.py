@@ -39,6 +39,30 @@ class Hooks(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result.continue_processing, allowed)
             self.assertNotIn("DEMO-", str(result))
 
+    async def test_embedded_documents_before_and_after_dispatch(self):
+        prefix = '{"count":2,"rows":[{"note":"' + "x" * (1 << 20) + '"},{"note":"'
+        for text, allowed in [
+            (prefix + r'DEMO-12345\u0058"}]}', True),
+            (prefix + r'DEMO-12345\u0036"}]}', False),
+            (r'[{"D\u0045MO-123456":"ok"}]', False),
+            (r'{"x":"ok","\u0078":"ok"}', False),
+            ('[compiler] warning', True),
+        ]:
+            with self.subTest(size=len(text), allowed=allowed):
+                pre = await self.plugin.tool_pre_invoke(
+                    ToolPreInvokePayload(name="logs", args={"q": text}), self.context)
+                self.assertEqual(pre.continue_processing, allowed)
+                original = {"content": [{"type": "text", "text": text}]}
+                post = await self.plugin.tool_post_invoke(
+                    ToolPostInvokePayload(name="logs", result=original), self.context)
+                self.assertEqual(post.continue_processing, allowed)
+                if allowed:
+                    self.assertEqual(post.modified_payload.result, original)
+                else:
+                    self.assertIsNone(post.modified_payload)
+                    self.assertEqual(post.violation.code, "TOOL_DENIED")
+                    self.assertNotIn("DEMO-", str(post))
+
     async def test_copies(self):
         original = {"content": [{"type": "text", "text": "한글 DEMO-123456"}],
                     "structuredContent": {"rows": ["DEMO-123456"]}, "_meta": {"x": "DEMO-123456"}}

@@ -40,6 +40,16 @@ class Reference(ToolPolicy):
 
 
 def fixture(size, case):
+    if case in ("nested", "unicode", "array"):
+        prefix, end = {
+            "nested": ('{"rows":[{"note":"', r'DEMO-12345\u0058"}],"count":1}'),
+            "unicode": ('{"note":"', r'DEMO-12345\u0036"}'),
+            "array": ('[{"text":"a"},{"text":"', r'DEMO-12345\u0036"}]'),
+        }[case]
+        unit = r"\ud55c\uae00" if case == "unicode" else "x"
+        width = size - len(prefix) - len(end)
+        text = prefix + unit * (width // len(unit)) + "x" * (width % len(unit)) + end
+        return [text], [text] if case == "nested" else None
     if case == "escaped":
         suffix = r'DEMO-12345\u0036"}'
         return ['{"x":"' + "x" * (size - 6 - len(suffix)) + suffix], None
@@ -103,14 +113,18 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--worker", nargs=4)
     parser.add_argument("--native-only", action="store_true")
+    parser.add_argument("--embedded", action="store_true", help="include embedded JSON and plain controls")
     args = parser.parse_args()
     if args.worker:
         engine, threads, size, case = args.worker
         worker(engine, int(threads), int(size), case)
     else:
         print("engine,workers,bytes,case,n,p50_us,p95_us,p99_us,cpu_us,calls_s,peak_rss_MiB", flush=True)
+        cases = ("clean", "sparse", "dense", "split", "escaped")
+        if args.embedded:
+            cases += ("nested", "unicode", "array")
         for size in (256, 1048576):
-            for case in ("clean", "sparse", "dense", "split", "escaped"):
+            for case in cases:
                 for threads in (1, 4):
                     for engine in (("native",) if args.native_only else ("re", "native")):
                         subprocess.run([sys.executable, "-I", __file__, "--worker",

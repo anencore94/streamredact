@@ -1,4 +1,5 @@
 """Run a disposable ContextForge instance and an HTTP tool on loopback."""
+import json
 import os
 from pathlib import Path
 import secrets
@@ -11,6 +12,15 @@ import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import httpx
+
+
+class Target(HTTPServer):
+    connections = 0
+
+    def get_request(self):
+        conn = super().get_request()
+        self.connections += 1
+        return conn
 
 
 class Tool(BaseHTTPRequestHandler):
@@ -60,15 +70,25 @@ def check(folder, server):
                         "inputSchema": {"type": "object", "properties": {"q": {"type": "string"}}}}
                 r = client.post("/tools", json={"tool": tool})
                 assert r.is_success, (r.status_code, r.text[:350])
-                for idx, query in enumerate(["DEMO-654321", "safe"]):
-                    r = client.post("/rpc", json={"jsonrpc": "2.0", "method": "tools/call", "id": idx+1,
+                prefix = '{"rows":[{"note":"' + "x" * 65536 + '"},{"note":"DEMO-12345'
+                cases = [
+                    ("DEMO-654321", False),
+                    (prefix + r'\u0036"}]}', False),
+                    (r'{"key":"a","\u006bey":"b"}', False),
+                    ("safe", True),
+                    (prefix + r'\u0058"}]}', True),
+                ]
+                for idx, (query, allowed) in enumerate(cases, 1):
+                    before = server.connections, len(Tool.calls)
+                    r = client.post("/rpc", json={"jsonrpc": "2.0", "method": "tools/call", "id": idx,
                                     "params": {"name": "logs", "arguments": {"q": query}}})
-                    assert r.is_success
-                    assert len(server.RequestHandlerClass.calls) == idx and "DEMO-" not in r.text
-                    if idx:
-                        assert b"safe" in Tool.calls[0]
+                    assert r.is_success and "DEMO-" not in r.text
+                    if allowed:
+                        assert len(Tool.calls) == before[1] + 1
+                        assert json.loads(Tool.calls[-1])["q"] == query
                         assert "[REDACTED]" in r.text and "hello" in r.text
                     else:
+                        assert (server.connections, len(Tool.calls)) == before
                         assert r.json()["error"]["data"]["plugin_error_code"] == "TOOL_DENIED"
         finally:
             proc.stdin.close()
@@ -97,7 +117,7 @@ if __name__ == "__main__":
         threading.Thread(target=stop_on_eof, daemon=True).start()
         gateway.run()
         sys.exit(0)
-    with tempfile.TemporaryDirectory() as tmp, HTTPServer(("127.0.0.1", 0), Tool) as upstream:
+    with tempfile.TemporaryDirectory() as tmp, Target(("127.0.0.1", 0), Tool) as upstream:
         threading.Thread(target=upstream.serve_forever, daemon=True).start()
         try:
             check(tmp, upstream)
