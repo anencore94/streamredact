@@ -113,3 +113,22 @@ class Interceptors:
             return dict(out, modified=clean != payload, payload=clean)
         except Exception:
             raise PermissionError("Tool result denied") from None
+
+    async def middleware(self, message, call_next):
+        """Install last on an MCP Python SDK 2.4 Client, with caching disabled."""
+        if message.method != "tools/call":
+            return await call_next(message)
+        verdict = self.handle("interceptor/invoke", {
+            "name": "streamredact-check", "event": message.method, "phase": "request",
+            "payload": {"method": message.method, "params": dict(message.params)},
+        })
+        if verdict["valid"] is not True:
+            raise PermissionError("Tool policy denied")
+        try:
+            result = await call_next(message)
+        except Exception:
+            raise PermissionError("Tool dispatch failed") from None
+        return self.handle("interceptor/invoke", {
+            "name": "streamredact-mask", "event": message.method, "phase": "response",
+            "payload": result,
+        })["payload"]
