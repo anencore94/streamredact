@@ -369,6 +369,49 @@ impl Policy {
         })
     }
 
+    /// Inspect a complete borrowed field with the same verdict and offsets
+    /// as feeding it to a new scan and finishing. No window copy is needed.
+    pub fn first_match(&self, data: &[u8]) -> Option<Hit> {
+        let mut base = 0;
+        let mut cursor = 0;
+        while data.len() - base >= WINDOW {
+            let safe = WINDOW - self.overlap;
+            if let Some(hit) = self.inspect_window(&data[base..base + WINDOW], cursor, safe, base) {
+                return Some(hit);
+            }
+            base += safe - 1;
+            cursor = 1;
+        }
+        self.inspect_window(&data[base..], cursor, data.len() - base, base)
+    }
+
+    fn inspect_window(
+        &self,
+        bytes: &[u8],
+        cursor: usize,
+        before: usize,
+        base: usize,
+    ) -> Option<Hit> {
+        if bytes.len() >= 256
+            && self
+                .candidates
+                .as_ref()
+                .is_some_and(|filter| !filter.possible(&bytes[cursor..]))
+        {
+            return None;
+        }
+        let hit = self.matcher.find(bytes, cursor)?;
+        let hit = match &self.checked {
+            Some(checked) => checked.verify(bytes, hit)?,
+            None => hit,
+        };
+        (hit.start < before).then(|| Hit {
+            rule: hit.rule,
+            start: base + hit.start,
+            end: base + hit.end,
+        })
+    }
+
     /// Start an inspection with zero-based offsets for a new field.
     pub fn scan(&self) -> Scan<'_> {
         Scan::new(ScanPolicy::Borrowed(self))
@@ -514,30 +557,9 @@ impl<'a> Scan<'a> {
     }
 
     fn inspect(&self, before: usize) -> Option<Hit> {
-        if self.window.len() >= 256
-            && self
-                .policy
-                .as_ref()
-                .candidates
-                .as_ref()
-                .is_some_and(|filter| !filter.possible(&self.window[self.cursor..]))
-        {
-            return None;
-        }
-        let hit = self
-            .policy
+        self.policy
             .as_ref()
-            .matcher
-            .find(&self.window, self.cursor)?;
-        let hit = match &self.policy.as_ref().checked {
-            Some(checked) => checked.verify(&self.window, hit)?,
-            None => hit,
-        };
-        (hit.start < before).then(|| Hit {
-            rule: hit.rule,
-            start: self.base + hit.start,
-            end: self.base + hit.end,
-        })
+            .inspect_window(&self.window, self.cursor, before, self.base)
     }
 }
 

@@ -89,3 +89,36 @@ Small differences may reflect run noise. See [individual timings](native-tool.cs
 | 65536 | block | 23.85 | 18.04 |
 | 1048576 | allow | 402.71 | 306.00 |
 | 1048576 | block | 241.54 | 166.21 |
+
+## Named request masking
+
+[Before](named-before.csv) · [After](named-after.csv) · [Workload](named_mask.py)
+
+Install a release-mode Python wheel from 7c452ff and run the candidate's
+`python -I benchmarks/litellm/named_mask.py`. Repeat with the candidate
+wheel in the same environment. Apple M2, CPython 3.12.11. Each row times
+100 masks after five warmups. The script verifies the entire output and
+the ordered list of rule names after each call. It measures a single
+decoded field, excluding proxy overhead, network and provider work.
+
+The original masker restarted a Python scanner on a sliced suffix after
+each hit. The default named marker now uses one Rust call. Each restart
+treats the suffix as a fresh field, including for word boundaries.
+Custom templates and policies with code references still use the previous
+path. The CLI report limit does not apply to either masking path.
+
+| 1 MiB input | Hits per KiB | Before p50 µs | After p50 µs | After p99 µs |
+| --- | ---: | ---: | ---: | ---: |
+| 1 rule | 0 | 49.65 | 27.38 | 38.38 |
+| 1 rule | 1 | 2291.08 | 321.56 | 374.75 |
+| 1 rule | 32 | 58533.02 | 3164.25 | 3655.88 |
+| 16 rules | 0 | 143.00 | 120.67 | 302.96 |
+| 16 rules | 1 | 2232.48 | 335.44 | 1601.88 |
+| 16 rules | 32 | 58881.56 | 2843.85 | 3155.25 |
+
+All 18 medians decreased in this run. For 16 rules the 1 MiB clean p99
+increased from 162.75 to 302.96 µs. These synthetic fields repeat a
+1 KiB block with matches for the last rule clustered at its start.
+This does not establish the same gain on other rule distributions.
+The [live proxy test](../../integration/optional/test_dense_masking.py)
+checks 32,768 replacements and a near miss in the body at the provider.

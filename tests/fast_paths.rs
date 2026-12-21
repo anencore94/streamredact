@@ -203,3 +203,30 @@ fn mixed_files_keep_the_first_match_after_arbitrary_reads() {
         }
     }
 }
+
+#[test]
+fn borrowed_fields_match_streams_at_window_edges() {
+    let policy = Policy::compile_with_luhn(
+        &[r"\bID-[0-9]{4,8}\b", r"4[0-9]{15}", r"ab.{0,22}z", "ab"],
+        &[("account", "transfer", 4)],
+        &[1],
+    )
+    .unwrap();
+    for offset in [0, 1, 255, 256, 16350, 16383, 16384, 32767, 65535] {
+        for tail in [
+            "",
+            " ID-12345678",
+            "ID-12345678!",
+            " 4111111111111119 4111111111111111",
+            "abcz",
+            " account -> transfer",
+        ] {
+            let input = format!("{}{tail}", "x".repeat(offset));
+            let mut scan = policy.scan();
+            for chunk in input.as_bytes().chunks(253) {
+                scan.push(chunk);
+            }
+            assert_eq!(policy.first_match(input.as_bytes()), scan.finish());
+        }
+    }
+}

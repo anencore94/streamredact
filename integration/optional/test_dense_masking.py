@@ -1,5 +1,6 @@
 """Exercise complete request masking independently of the CLI reporting cap."""
 from pathlib import Path
+import random
 import sys
 import tempfile
 import unittest
@@ -12,6 +13,23 @@ MARKER = "[REDACTED:pattern/0]"
 
 
 class DenseMasking(unittest.TestCase):
+    def test_named_masks_match_restart_semantics(self):
+        rng = random.Random(20261221)
+        settings = {"dlp_patterns": ["ab", "abc", r"\bc", r"4[0-9]{15}", PATTERN],
+                    "dlp_luhn": [3], "dlp_proximity": [["account", "transfer", 4]]}
+        rules = NamedRules(settings)
+        atoms = ["abc", "abcabc", "메모🙂", " 4111111111111111 ", "4111111111111119",
+                 "account -> transfer ", " ", VALUE, "x", "DEMO-1234567", "c"]
+        for size in (0, 1, 255, 256, 16370, 16383, 16384, 65536):
+            for _ in range(10):
+                text = "x" * size + "".join(rng.choices(atoms, k=40))
+                # The indexed template forces the existing streaming scan for
+                # each suffix and produces the same markers as the default.
+                self.assertEqual(rules.mask(text), rules.mask(text, "[REDACTED:{rule!s}]"))
+        self.assertEqual(rules.mask("abc")[1], ["pattern/0", "pattern/2"])
+        with self.assertRaises(ValueError):
+            rules.scanner._mask_named(b"abc", [])
+
     def test_reports_stay_bounded_while_masking_covers_the_field(self):
         rules = NamedRules({"dlp_patterns": [PATTERN]})
         for count in (MAX_FINDINGS - 1, MAX_FINDINGS, MAX_FINDINGS + 1):
@@ -56,6 +74,21 @@ class DenseMasking(unittest.TestCase):
 
 
 class LiveMasking(unittest.TestCase):
+    def test_native_named_mask_before_dispatch(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from test_litellm_unified import ROUTES, call, proxy
+
+        with proxy({"dlp_patterns": [PATTERN], "dlp_action": "mask"}) as (port, provider):
+            path, body = ROUTES["chat"]
+            count = 32768
+            raw = (VALUE + " ") * count + VALUE + "7"
+            before = provider.snapshot()
+            status, reply = call(port, path, body(raw))
+            self.assertEqual(status, 200, reply[:200])
+            self.assertEqual(provider.snapshot()[2], before[2] + 1)
+            sent = provider.bodies[-1][1]["messages"][-1]["content"]
+            self.assertEqual(sent, (MARKER + " ") * count + VALUE + "7")
+
     def test_provider_receives_complete_masks_and_no_bytes_for_code(self):
         sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
         from test_litellm_unified import ROUTES, call, proxy

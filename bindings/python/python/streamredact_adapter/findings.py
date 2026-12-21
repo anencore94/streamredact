@@ -56,6 +56,7 @@ class NamedRules:
         patterns, luhn, self.names = expand_presets(presets, patterns, luhn)
         self.names += [f"proximity/{i}" for i in range(len(proximity))]
         self.scanner = Scanner(patterns, [tuple(r) for r in proximity], luhn=luhn) if patterns or proximity else None
+        self._markers = [f"[REDACTED:{name}]".encode() for name in self.names]
         self.code = None
         files = settings.get("dlp_code_files")
         if files is not None or "dlp_code_width" in settings:
@@ -114,6 +115,12 @@ class NamedRules:
     def mask(self, text, template="[REDACTED:{rule}]"):
         """Replace each match in a str and return (masked text, rule names)."""
         data = text.encode("utf-8", errors="surrogatepass")
+        if self.code is None and template == "[REDACTED:{rule}]":
+            masked = self.scanner._mask_named(data, self._markers)
+            if masked is None:
+                return text, []
+            output, indices = masked
+            return output.decode("utf-8", errors="replace"), [self.names[i] for i in indices]
         # Report limits must never truncate a transformation. Each match
         # advances at least one byte. Merge the single code hit in byte order.
         spans = self._pattern_findings(data, len(data))
