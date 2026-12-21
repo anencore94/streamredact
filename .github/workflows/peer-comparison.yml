@@ -53,12 +53,17 @@ jobs:
           if [[ "$FULL" == "true" ]]; then args=(); fi
           python -I integration/test_precision.py -v
           python -E -s benchmarks/peers/precision.py "${args[@]}" > dist/comparison/precision.json
+          python -E -s benchmarks/peers/fields.py --smoke > dist/comparison/fields.jsonl
+          python -E -s benchmarks/peers/field_report.py < dist/comparison/fields.jsonl > dist/comparison/fields.csv
           python -E -s benchmarks/peers/run.py "${args[@]}" > dist/comparison/native.json
           python -E -s benchmarks/peers/scan_api.py --pipelock dist/comparison/pipelock "${args[@]}" > dist/comparison/http.json
           python -E -s benchmarks/peers/check.py dist/comparison/{native,http}.json >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: synthetic-scanner-results
-          path: dist/comparison/*.json
+          path: |
+            dist/comparison/*.json
+            dist/comparison/fields.jsonl
+            dist/comparison/fields.csv
           if-no-files-found: error
           retention-days: 14

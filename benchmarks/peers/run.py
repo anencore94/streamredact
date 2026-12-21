@@ -13,7 +13,7 @@ from pathlib import Path
 import corpus
 
 HERE = Path(__file__).resolve().parent
-BINARY = HERE / "target/release/streamredact-comparison"
+BINARY = Path(os.environ.get("CARGO_TARGET_DIR", HERE / "target")) / "release/streamredact-comparison"
 METRICS = ("ops_s", "p50_us", "p95_us", "p99_us", "cpu_us_op", "peak_rss_mib")
 
 

@@ -4,10 +4,12 @@ import json
 import re
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import check
 import corpus
+import field_report
+import fields
 import run
 import scan_api
 
@@ -15,6 +17,40 @@ RESULTS = Path(__file__).resolve().parents[1] / "results/peers"
 
 
 class ComparisonTests(unittest.TestCase):
+    def test_recorded_fields(self):
+        with (RESULTS / "fields.jsonl").open() as source:
+            report = field_report.summarize(json.loads(line) for line in source)
+        self.assertEqual(len(report), 180)
+
+    def test_gateway_fields(self):
+        for rules in (1, 32, 128):
+            pattern = re.compile("|".join(corpus.custom_rules(rules)), re.ASCII | re.IGNORECASE)
+            for size in (1024, 1 << 20):
+                for workload in fields.WORKLOADS:
+                    text, matches = fields.payload(size, rules, workload)
+                    self.assertEqual(len(text.encode()), size)
+                    self.assertEqual(sum(1 for _ in pattern.finditer(text)), matches)
+
+    def test_incomplete_gateway_reports(self):
+        def native(engine, rules, **kwargs):
+            if "cases" in kwargs:
+                return [case.deny for case in fields.controls(rules)]
+            return dict.fromkeys(run.METRICS, 1) | {"scans": 8}
+
+        with (
+            patch.object(run, "native", native),
+            patch.object(run, "metadata", return_value={}),
+            patch.object(fields, "subprocess"),
+        ):
+            rows = list(fields.compare(smoke=True))
+        self.assertEqual(len(field_report.summarize(rows)), 30)
+        for invalid in (rows[:-1], rows + [rows[-1]], rows[:1] + rows[2:]):
+            with self.assertRaises(ValueError):
+                field_report.summarize(invalid)
+        for changes in ({"scans": 0}, {"sha256": "other"}, {"p99_us": 0}, {"ops_s": float("nan")}):
+            with self.assertRaises(ValueError):
+                field_report.summarize(rows[:-1] + [rows[-1] | changes])
+
     def test_policy_controls_and_dense_inputs(self):
         for n, count in ((1, 10), (32, 26), (128, 26)):
             pattern = re.compile("|".join(corpus.custom_rules(n)), re.I | re.ASCII)

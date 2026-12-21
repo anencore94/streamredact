@@ -1,5 +1,9 @@
 # Choosing where to scan a coding agent's tool output
 
+For native boolean decisions with frequent matches and escape-heavy input,
+see the [shared-policy field comparison](fields.md). The original native
+and HTTP measurements below use different fixtures and worker counts.
+
 A local file reader returns a build log. Can a team stop a private identifier at the tool boundary, and what will checking every ordinary log cost? This benchmark compares **field decisions**, then times only calls that pass the relevant controls. No prompts, credentials, repository excerpts or provider traffic are required.
 
 For these fixtures, embedding the scanner kept the 64 KiB clean check under 8 µs at the median. Near matches raised that to 90 µs. If the runtime already has the whole field and only needs a boolean, include a precompiled RegexSet in the decision. A service may still be appropriate when another team needs to administer policy centrally.
