@@ -1,4 +1,4 @@
-//! Recognize flat JSON string maps. Anything outside this subset goes through
+//! Borrow ordered fields from bounded JSON tool payloads. Anything outside this subset goes through
 //! the adapter's full JSON decoder, including duplicate keys or unpaired surrogates.
 use crate::json_escape::{Escape, short_escape};
 use memchr::memchr2;
@@ -70,36 +70,171 @@ fn string(input: &str) -> Option<(Cow<'_, str>, &str)> {
     }
 }
 
-pub(crate) fn fields(input: &str) -> Option<Vec<Cow<'_, str>>> {
-    let mut tail = whitespace(whitespace(input).strip_prefix('{')?);
-    let mut fields = Vec::new();
-    if !tail.starts_with('}') {
-        loop {
-            // Bound linear duplicate checks and allocation on complex objects.
-            if fields.len() == 32 {
-                return None;
+// Match the adapter's depth limit. Cap work on large collections before
+// falling back to Python, including collections with no string fields.
+const MAX_DEPTH: usize = 32;
+const MAX_NODES: usize = 256;
+const MAX_KEYS: usize = 16;
+
+struct Document<'a> {
+    fields: Vec<Cow<'a, str>>,
+    nodes: usize,
+}
+
+impl<'a> Document<'a> {
+    fn value(&mut self, input: &'a str, depth: usize) -> Option<&'a str> {
+        if depth > MAX_DEPTH || self.nodes == MAX_NODES {
+            return None;
+        }
+        self.nodes += 1;
+        let s = whitespace(input);
+        match s.as_bytes().first()? {
+            b'"' => {
+                let (text, tail) = string(s)?;
+                self.fields.push(text);
+                Some(tail)
             }
-            let (key, rest) = string(tail)?;
-            if fields.iter().step_by(2).any(|seen| seen == &key) {
-                return None;
+            b'{' => self.object(whitespace(&s[1..]), depth),
+            b'[' => {
+                let mut tail = whitespace(&s[1..]);
+                if let Some(rest) = tail.strip_prefix(']') {
+                    return Some(rest);
+                }
+                loop {
+                    tail = whitespace(self.value(tail, depth + 1)?);
+                    if let Some(rest) = tail.strip_prefix(']') {
+                        return Some(rest);
+                    }
+                    tail = tail.strip_prefix(',')?;
+                }
             }
-            let (value, rest) = string(whitespace(whitespace(rest).strip_prefix(':')?))?;
-            fields.extend([key, value]);
-            tail = whitespace(rest);
-            match tail.strip_prefix(',') {
-                Some(rest) => tail = whitespace(rest),
-                None => break,
+            // Integer text is already canonical except for -0. Limit digits
+            // so large integers and floats retain Python's conversion rules.
+            b'-' | b'0'..=b'9' => {
+                let digits = s.strip_prefix('-').unwrap_or(s);
+                let count = digits
+                    .bytes()
+                    .take(19)
+                    .take_while(u8::is_ascii_digit)
+                    .count();
+                if !(1..=18).contains(&count) || (count > 1 && digits.starts_with('0')) {
+                    return None;
+                }
+                let (token, tail) = s.split_at(s.len() - digits.len() + count);
+                let field = if token == "-0" { "0" } else { token };
+                self.fields.push(Cow::Borrowed(field));
+                Some(tail)
             }
+            // Python's field iterator skips booleans and null.
+            b't' => s.strip_prefix("true"),
+            b'f' => s.strip_prefix("false"),
+            b'n' => s.strip_prefix("null"),
+            _ => None,
         }
     }
-    whitespace(tail.strip_prefix('}')?)
-        .is_empty()
-        .then_some(fields)
+
+    fn object(&mut self, mut tail: &'a str, depth: usize) -> Option<&'a str> {
+        if let Some(rest) = tail.strip_prefix('}') {
+            return Some(rest);
+        }
+        // Indices survive reallocations and keep duplicate detection local
+        // to this object, independent of its descendants' field counts.
+        let mut keys = [0; MAX_KEYS];
+        for count in 0..MAX_KEYS {
+            let (key, rest) = string(tail)?;
+            if keys[..count].iter().any(|&i| self.fields[i] == key) {
+                return None;
+            }
+            keys[count] = self.fields.len();
+            self.fields.push(key);
+            let value = whitespace(rest).strip_prefix(':')?;
+            tail = whitespace(self.value(value, depth + 1)?);
+            if let Some(rest) = tail.strip_prefix('}') {
+                return Some(rest);
+            }
+            tail = whitespace(tail.strip_prefix(',')?);
+        }
+        None
+    }
+}
+
+pub(crate) fn fields(input: &str) -> Option<Vec<Cow<'_, str>>> {
+    let input = whitespace(input);
+    if !input.starts_with('{') {
+        return None;
+    }
+    result_fields(input)
+}
+
+pub(crate) fn result_fields(input: &str) -> Option<Vec<Cow<'_, str>>> {
+    let input = whitespace(input);
+    if !input.starts_with(['{', '[', '"']) {
+        return None;
+    }
+    let mut doc = Document {
+        fields: Vec::new(),
+        nodes: 0,
+    };
+    let rest = doc.value(input, 0)?;
+    whitespace(rest).is_empty().then_some(doc.fields)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::fields;
+    use super::{fields, result_fields};
+
+    #[test]
+    fn canonical_integer_fields_only() {
+        assert_eq!(
+            result_fields("[-0,0,-1,999999999999999999]").unwrap(),
+            ["0", "0", "-1", "999999999999999999"]
+        );
+        for text in [
+            "[-]",
+            "[+1]",
+            "[-01]",
+            "[1e2]",
+            "[1.0]",
+            "[1234567890123456789]",
+        ] {
+            assert!(result_fields(text).is_none(), "{text}");
+        }
+    }
+
+    #[test]
+    fn nested_fields_preserve_order_scope_and_limits() {
+        let data = r#"{"x":[{"x":"a"},null,false,{"x":"b"}],"y":{"a":["c",true]}}"#;
+        assert_eq!(
+            fields(data).unwrap(),
+            ["x", "x", "a", "x", "b", "y", "a", "c"]
+        );
+        assert!(fields("[]").is_none());
+        assert_eq!(
+            result_fields(r#" ["a",{"b":"c"}] "#).unwrap(),
+            ["a", "b", "c"]
+        );
+        assert_eq!(result_fields(r#""a\nb""#).unwrap(), ["a\nb"]);
+        for data in [
+            r#"{"x":[{"a":"x","\u0061":"y"}]}"#,
+            r#"{"x":[],"\u0078":"y"}"#,
+            r#"{"x":[false,]}"#,
+            r#"[truefalse]"#,
+            r#"{"x":[null] "y":[]}"#,
+            r#"["a"]{}"#,
+            r#"{"i":[01]}"#,
+            r#"[{"x":"\uDE00"}]"#,
+        ] {
+            assert!(result_fields(data).is_none(), "{data}");
+        }
+        for depth in [32, 33] {
+            let text = format!("{}null{}", "[".repeat(depth), "]".repeat(depth));
+            assert_eq!(result_fields(&text).is_some(), depth == 32);
+        }
+        for count in [255, 256] {
+            let text = format!("[{}]", vec!["false"; count].join(","));
+            assert_eq!(result_fields(&text).is_some(), count == 255);
+        }
+    }
 
     #[test]
     fn dense_short_escapes_keep_validation_and_key_identity() {
@@ -133,7 +268,7 @@ mod tests {
             r#"{"x":"a","x":"b"}"#,
             r#"{"x":"\ud800"}"#,
             r#"{"x":"v","\u0078":"v"}"#,
-            r#"{"x":[]}"#,
+            r#"{"x":[1.0]}"#,
             "{\"x\":\"\u{1f}\"}",
             r#"{"x":"v",}"#,
             r#"{}[]"#,

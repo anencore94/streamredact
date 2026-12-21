@@ -181,7 +181,7 @@ impl Scanner {
     /// Only decoded fields count here. The gateway handles raw text separately.
     fn _result_rules(&self, py: Python<'_>, text: &str) -> Option<Vec<usize>> {
         inspect_field(py, text.len(), || {
-            let fields = tool_arguments::fields(text)?;
+            let fields = tool_arguments::result_fields(text)?;
             let hit = fields
                 .iter()
                 .find_map(|field| self.0.first_match(field.as_bytes()));

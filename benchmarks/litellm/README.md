@@ -44,7 +44,7 @@ The other route names are `python`, `front-chat`, `front-responses` and `front-r
 
 See the [0.2.0 local macOS results](../results/litellm-macos-0.2.0/README.md) and [earlier Ubuntu results](../results/litellm-tool-arguments/README.md) for separate comparisons with the original decoder.
 
-The agent pre-call hook checks the function name, validates its arguments, then scans the original JSON text and each decoded key and value in order. A 1 MiB plain string in a function call used to spend most of its time in CPython's JSON decoder. The Python binding now recognizes objects with up to 16 unique string keys and string values in Rust. Unescaped spans borrow the input during parsing. Escaped strings use the same escape decoder as the streaming Chat parser. More than 32 Unicode escapes in a string, more members, nested values, duplicate decoded keys, malformed input and unpaired surrogates defer to the original validator. Matching, normalization and code or signal policies still use the same fields.
+The agent pre-call hook checks the function name, validates its arguments, then scans the original JSON text and each decoded key and value in order. A 1 MiB plain string in a function call used to spend most of its time in CPython's JSON decoder. The Python binding recognizes nested objects with up to 16 unique keys per object, arrays, strings, integers up to 18 digits, booleans and null in Rust. Unescaped spans borrow the input during parsing. Escaped strings use the same escape decoder as the streaming Chat parser. Inputs exceeding 256 values, depth 32, 16 keys per object or 32 Unicode escapes per string defer to the original validator, as do floats, larger integers, duplicate decoded keys, malformed input and unpaired surrogates. Matching, normalization and code or signal policies still use the same fields.
 
 The **Profile and compare two installed LiteLLM hooks** job builds baseline revision `de550c726c165139ff20a80eeec0aeb1324338d6` and the tested revision in separate directories on the same runner. Both use Python 3.12, LiteLLM 1.115.0.dev1 and the same dependency installation. The comparison first runs the same live provider assertions and differential field-order tests against both builds. Two timed passes alternate the build order (before/after, after/before). Both builds use the same shuffled case order in each pass. Full runs take 128 measured calls per pass after eight warm-up calls per fixture. Timing covers successful and denied pre-call hooks, including UTF-8 conversion and the Rust matcher. Pure-hook values are absolute elapsed times on prebuilt requests. The async pass-through is a separate control.
 
@@ -189,3 +189,17 @@ Run `python -I benchmarks/litellm/result_threads.py native` with the [baseline w
 On Apple M2 and Python 3.12.11, four threads checking plain 256 B results went from 341k to 2.22M checks/s when the binding kept the GIL for small inputs. The Python reference handled 292k/s. The native path still releases the GIL above 256 B. For 1 MiB plain results it handled 42,938/s versus 41,269/s before. For 256 B Unicode-heavy inputs, Python won at 354k/s versus 288k/s. The native fallback for nested 1 MiB results reached only 1,198/s and had 25 ms p99.
 
 Each thread warms up eight times then runs 20,000 small or 120 large checks. Throughput includes thread scheduling between first start and last finish. Percentiles time individual calls in µs. Mean thread CPU per check includes timing and verification. RSS is the cumulative process peak in KiB, including the runtime, fixtures and timing samples. One run per engine cannot establish a stable tail latency bound.
+
+### Nested tool results
+
+The [thread benchmark](result_threads.py) now also covers a two-block JSON array and a nested payload with integer metadata. Use the commands above with this script for all three runs. The following 1 MiB figures use four Python threads on Apple M2 with CPython 3.12.11. They measure decoded field checks per second. Each column links to all 24 cases with latency percentiles, CPU and process peak RSS.
+
+| Case | [Before at 3255fa4](nested-before.csv) | [Nested decoder](nested-after.csv) | [Python JSON and re](nested-python.csv) |
+| --- | ---: | ---: | ---: |
+| Nested object | 1,229 | 42,977 | 214 |
+| Array of text blocks | 1,230 | 40,508 | 212 |
+| Integer count and nested text | 1,229 | 38,518 | 214 |
+| Plain string in one object | 42,524 | 43,425 | 213 |
+| Repeated Unicode escapes | 1,266 | 1,209 | 693 |
+
+Nested inputs previously returned to Python for decoding under the GIL. The Rust path checks each decoded key and value in order while borrowing unescaped strings. The nested object p99 went from 30.9 ms to 116 µs. The Unicode-heavy fallback regressed from 5.65 to 7.12 ms p99 in this run. All three runs checked the same number of matches and near misses with zero verdict differences. These isolated measurements exclude gateway overhead and transport.

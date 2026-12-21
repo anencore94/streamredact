@@ -305,6 +305,10 @@ class ToolCases:
                     (False, r'{"note":"PROJECT-ORIO\u004e"}'),
                     (True, '{"log":"' + r"row\tdata\n" * 512 + r'PROJECT-ORIO\u0058"}'),
                     (False, '{"log":"' + r"row\tdata\n" * 512 + r'PROJECT-ORIO\u004e"}'),
+                    (True, r'[{"text":"public"},{"text":"PROJECT-ORIO\u0058"}]'),
+                    (False, r'[{"text":"public"},{"text":"PROJECT-ORIO\u004e"}]'),
+                    (False, r'{"rows":[{"id":"public","\u0069d":"other"}]}'),
+                    (False, r'"PROJECT-ORIO\u004e"'),
                     (False, r'[{"PROJECT-ORIO\u004e":0}]'),
                     (False, r'{"note":"ok","note":"ok"}'),
                 ]:
@@ -319,6 +323,24 @@ class ToolCases:
                         else:
                             self.assertEqual(self.provider.snapshot(), before)
                             self.assertEqual(status, 400, reply[:250])
+
+    def test_large_nested_result(self):
+        prefix = '{"count":2,"rows":[{"note":"' + "x" * (1 << 20) + '"},{"note":"PROJECT-ORIO'
+        for stream in (False, True):
+            for allowed, end in [(True, r'\u0058"}]}'), (False, r'\u004e"}]}')]:
+                data = json.loads(transcript("responses", prefix + end))
+                data.update(model="demo", stream=stream)
+                with self.subTest(stream=stream, allowed=allowed):
+                    before = self.provider.snapshot()
+                    status, reply = call(self.port, ROUTES["responses"][0], data)
+                    if allowed:
+                        self.assertEqual(status, 200, reply[:250])
+                        self.assertEqual(self.provider.snapshot()[2], before[2] + 1)
+                        self.assertGreater(self.provider.snapshot()[1] - before[1], 1 << 20)
+                    else:
+                        self.assertEqual(self.provider.snapshot(), before)
+                        self.assertEqual(status, 400, reply[:250])
+                        self.assertIn(b"pattern/0", reply)
 
     def test_result_without_user_text(self):
         for route, (path, _) in ROUTES.items():
