@@ -220,9 +220,27 @@ The [loopback probe](../integration/optional/interceptorhost/main.go) uses
 Go MCP SDK 1.7.0 and the working group's method registration and typed
 results against the Python SDK 2.4.0 server. It checks discovery, a clean
 call, escaped denial, malformed arguments, clean and masked copies, and
-an unsupported response. This tests the extension RPCs. A host still has
-to call them around dispatch. It does not establish support for all
-interceptor events or other SDK versions.
+an unsupported response.
+
+The [Go host example](../integration/optional/interceptorhost/dispatch.go)
+also runs the working group's `chain.Chain` against two independent
+Streamable HTTP servers. It requires a stable policy service with both
+active hooks and connects to the target only after an explicit positive
+decision. Checking only the chain status could allow a missing validator
+record to go unnoticed.
+
+| Scenario | Target | Caller receives |
+| --- | --- | --- |
+| Protected path, missing validation record or missing hook | Zero POSTs and body bytes | Request withheld |
+| Clean path | One execution | Clean text |
+| Protected text result | One execution | Masked text |
+| Protected embedded JSON, tool error or missing mutation record | One execution | Result withheld |
+
+The [test harness](../integration/optional/test_mcp_go.py) also proves that
+the host never retries a denied result. This small example only releases
+one text block. It discards structured output and metadata and does not
+cover retries, other events, SDK versions or gateway logs. The policy
+server sees the original contents, so secure that connection separately.
 
 With the checkout and Python SDK installed, run from the repository root.
 
