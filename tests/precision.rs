@@ -206,3 +206,28 @@ fn mixed_boundaries_preserve_the_eligible_rule_at_a_tie() {
         );
     }
 }
+
+#[test]
+fn full_identifier_table_keeps_priority_and_validates_the_last_rule() {
+    let patterns: Vec<_> = (0..128)
+        .map(|i| format!(r"\bLab{i:03}-[0-9]{{6}}\b"))
+        .collect();
+    let mut rules: Vec<_> = patterns.iter().map(String::as_str).collect();
+    let data = b"xlab127-123456 LAB127-654321 lab000-000000";
+    for last in [rules[127], r"\bLAB000-[0-9]{6}\b", r"\blab127-\d{6}\b"] {
+        rules[127] = last;
+        let fast = Policy::compile(&rules, &[]).unwrap();
+        let reference = Policy::compile_reference(&rules, &[]).unwrap();
+        let expected = reference.first_match(data);
+        assert!(expected.is_some());
+        for chunk in 1..=data.len() {
+            assert_eq!(scan(&fast, data, chunk), expected);
+        }
+    }
+    let oversized = format!("Lab127-[0-9]{{{}6}}", "0".repeat(65536));
+    for invalid in ["[", "Lab127-[0-9]{1025}", &oversized] {
+        rules[127] = invalid;
+        assert!(Policy::compile(&rules, &[]).is_err());
+        assert!(Policy::compile_reference(&rules, &[]).is_err());
+    }
+}

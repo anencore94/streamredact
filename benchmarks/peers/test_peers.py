@@ -34,6 +34,15 @@ class ComparisonTests(unittest.TestCase):
         self.assertIn(("regex_set", None, "peak_rss_mib", 0, 0, 60), rows)
         self.assertIn(("siphon", None, "p50_us", 60, 0, 0), rows)
 
+    def test_identifier_field_comparison(self):
+        with (RESULTS / "fields-ids.jsonl").open() as source:
+            report = field_report.summarize(json.loads(line) for line in source)
+        rows = list(field_report.comparison(report))
+        for peer in ("regex_set", "siphon"):
+            self.assertIn((peer, None, "peak_rss_mib", 60, 0, 0), rows)
+        self.assertIn(("regex_set", None, "p50_us", 58, 2, 0), rows)
+        self.assertIn(("regex_set", 1024, "p99_us", 23, 1, 6), rows)
+
     def test_field_table_counts_ties_and_keeps_metric_direction(self):
         with (RESULTS / "fields.jsonl").open() as source:
             report = field_report.summarize(json.loads(line) for line in source)
@@ -50,11 +59,11 @@ class ComparisonTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 field_report.markdown(invalid)
 
-    def test_window_comparisons(self):
-        for tag in ("v030", "before"):
+    def test_paired_comparisons(self):
+        for tag in ("windows-v030", "windows-before", "ids-before"):
             remaining = set(product((1, 32, 128), (1024, 1 << 20), (1, 4),
                                     fields.WORKLOADS, range(5), ("baseline", "candidate")))
-            with (RESULTS / f"windows-{tag}.csv").open() as source:
+            with (RESULTS / f"{tag}.csv").open() as source:
                 for row in csv.DictReader(source):
                     key = (int(row["rules"]), int(row["bytes"]), int(row["workers"]),
                            row["workload"], int(row["repeat"]), row["path"])

@@ -8,6 +8,44 @@ RegexSet can stop at the first hit. StreamRedact returns a rule and span
 after resolving pending matches. Siphon builds findings and the harness
 checks whether the list is empty.
 
+## Building fixed-layout ID policies
+
+For a policy made entirely of compatible ID patterns, the compiler now
+selects the ID matcher before allocating individual regex engines. It
+still checks each pattern's syntax, assertions and width. Mixed layouts,
+proximity rules and checksum policies retain their previous path.
+
+The [paired run](../results/peers/ids-before.csv) alternated the previous
+build (813b755) and this change for five trials per condition on an M2.
+For each of the 60 conditions, take the median of five process peak RSS
+values. The table averages those medians over 20 conditions per rule count.
+
+| Rules | Previous MiB | New MiB | Conditions with lower peak RSS |
+| ---: | ---: | ---: | ---: |
+| 1 | 5.451 | 4.466 | 20/20 |
+| 32 | 8.512 | 4.845 | 20/20 |
+| 128 | 16.541 | 5.367 | 20/20 |
+
+Peak RSS includes startup, the input and workers. It does not measure
+the size of a live policy alone. Timed scans exclude policy compilation.
+Across conditions the median paired throughput ratio was 1.001×.
+The p99 fell in 25 conditions, tied in 23 and rose in 12. To repeat,
+use the [paired procedure](windows.md#reproduce) with 813b755 as the
+baseline and the three-engine procedure [below](#reproduce).
+
+In the [new three-engine run](../results/peers/fields-ids.jsonl), all
+engines passed 92 controls each. StreamRedact used less peak RSS in
+60/60 conditions against each peer. Its median latency was lower in
+60/60 against Siphon and 58/60 against RegexSet, with two ties.
+RegexSet had higher throughput in five conditions and lower p99 in
+six. All six p99 losses were on 1 KiB fields. These results cover
+boolean decisions on synthetic IDs, including workloads where the
+first match lets the scanner stop early.
+
+```sh
+python -Es benchmarks/peers/field_report.py --markdown < benchmarks/results/peers/fields-ids.jsonl
+```
+
 ## After borrowing Rust scan windows
 
 The [second run](../results/peers/fields-optimized.jsonl) uses the same
