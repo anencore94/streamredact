@@ -677,7 +677,7 @@ pub struct Replacer {
 
 impl Policy {
     /// Use a fixed marker instead of deleting matches. For deletion use
-    /// [Self::redactor]. The marker path uses the general range matcher.
+    /// [Self::redactor]. Eligible fixed-width regexes share the column matcher.
     pub fn replacer_shared(self: &std::sync::Arc<Self>, marker: &[u8]) -> Replacer {
         Replacer {
             policy: self.clone(),
@@ -745,6 +745,22 @@ impl Replacer {
             return Err(io::Error::other("replacement stream failed"));
         }
         self.failed = true;
+        if let Some(columns) = &self.policy.columns {
+            self.covered = columns.emit_with(
+                &self.buffer,
+                self.context,
+                stop,
+                self.covered,
+                out,
+                |sink| {
+                    sink.write_all(&self.marker)?;
+                    self.groups = self.groups.saturating_add(1);
+                    Ok(())
+                },
+            )?;
+            self.failed = false;
+            return Ok(());
+        }
         let mut cursor = self.context;
         let mut keep = cursor + self.covered;
         while cursor < stop {

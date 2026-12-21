@@ -299,6 +299,20 @@ impl Columns {
         covered: usize,
         out: &mut W,
     ) -> io::Result<usize> {
+        self.emit_with(data, from, stop, covered, out, |_| Ok(()))
+    }
+
+    // Emit one marker per connected group. A start exactly at keep is
+    // adjacent, while starts before keep only extend the previous group.
+    pub(super) fn emit_with<W: Write + ?Sized>(
+        &self,
+        data: &[u8],
+        from: usize,
+        stop: usize,
+        covered: usize,
+        out: &mut W,
+        mut marker: impl FnMut(&mut W) -> io::Result<()>,
+    ) -> io::Result<usize> {
         let mut keep = from + covered;
         let limit = stop.min((data.len() + 1).saturating_sub(self.codes.len()));
         if from < limit {
@@ -307,6 +321,9 @@ impl Columns {
                     if self.accepts(data, start) {
                         if keep < start {
                             out.write_all(&data[keep..start])?;
+                        }
+                        if keep <= start {
+                            marker(out)?;
                         }
                         keep = keep.max(start + self.codes.len());
                     }

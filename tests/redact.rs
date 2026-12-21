@@ -1192,3 +1192,34 @@ fn staging_failures_are_terminal_and_large_spikes_are_released() {
     assert!(out.stage::<()>(|_| panic!("must not replay")).is_err());
     assert!(out.drain_to(&mut io::sink()).is_err());
 }
+
+#[test]
+fn fixed_width_markers_match_reference_across_batches_and_pushes() {
+    for (patterns, sample) in [
+        (vec!["DEMO-[0-9]{6}"], "demo-123456DEMO-654321.DEMO-12345x"),
+        (vec!["a[ab]a", "b[ab]b"], "aaaaabbb#aaabbb!"),
+        (vec![r"\bZ[0-9]{3}Q\b"], " Z123Q Z000Qx.YZ123Q "),
+    ] {
+        let fast = std::sync::Arc::new(Policy::compile(&patterns, &[]).unwrap());
+        let reference = std::sync::Arc::new(Policy::compile_reference(&patterns, &[]).unwrap());
+        let input = sample.repeat(1100);
+        for marker in [b"[REDACTED]".as_slice(), b""] {
+            let run = |policy: &std::sync::Arc<Policy>, size| {
+                let mut r = policy.replacer_shared(marker);
+                let mut out = Vec::new();
+                for chunk in input.as_bytes().chunks(size) {
+                    r.push(chunk, &mut out).unwrap();
+                }
+                (r.finish(&mut out).unwrap(), out)
+            };
+            let expected = run(&reference, input.len());
+            for size in [1, 3, 17, 256, 16383, 16384, input.len()] {
+                assert_eq!(run(&fast, size), expected, "{patterns:?} {size}");
+            }
+        }
+    }
+    let policy = std::sync::Arc::new(Policy::compile(&["DEMO-[0-9]{6}"], &[]).unwrap());
+    let mut stream = policy.replacer_shared(b"*");
+    assert!(stream.push(b"DEMO-123456!", &mut &mut [][..]).is_err());
+    assert!(stream.finish(&mut Vec::new()).is_err());
+}
