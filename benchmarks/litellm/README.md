@@ -122,3 +122,27 @@ increased from 162.75 to 302.96 µs. These synthetic fields repeat a
 This does not establish the same gain on other rule distributions.
 The [live proxy test](../../integration/optional/test_dense_masking.py)
 checks 32,768 replacements and a near miss in the body at the provider.
+
+## Mixed code and regex policies
+
+Run `python -I benchmarks/litellm/named_mask.py --with-code` with the
+[baseline](mixed-before.csv) wheel from `284b580` and the
+[candidate](mixed-after.csv) wheel in the same environment as above.
+The [workload](named_mask.py) adds a single protected 32-byte fragment
+that is absent from the inputs. It checks every replacement and rule name.
+Previously, just configuring a code index triggered a Python scanner restart
+for every regex match. Fields without code hits now use native masking.
+
+| 1 MiB field, 16 regexes | Before p50 µs | After p50 µs | After p99 µs |
+|---|---:|---:|---:|
+| Clean | 158.67 | 135.08 | 168.13 |
+| 1 match/KiB | 2261.46 | 318.65 | 366.96 |
+| 32 matches/KiB | 59017.94 | 2861.23 | 3085.17 |
+
+All 18 medians decreased in this run. Tail latency varied. For 1 KiB,
+16 rules and one match, p99 rose from 2.75 to 13 µs. These timings
+measure `NamedRules.mask` with audit names, excluding HTTP and the proxy.
+The [live proxy test](../../integration/optional/test_dense_masking.py)
+separately checks that a protected fragment after 32,768 regex matches
+blocks the request without sending any provider bytes. The gateway can
+deny on the code hit before building replacements or audit names.

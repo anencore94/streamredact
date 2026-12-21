@@ -1,16 +1,19 @@
 """Time the installed named request masker on a decoded synthetic field."""
+import argparse
 import math
+from pathlib import Path
+import tempfile
 import statistics
 import time
 
 from streamredact_adapter.findings import NamedRules
 
 
-def main():
+def main(settings):
     print("bytes,rules,hits_per_KiB,samples,p50_us,p95_us,p99_us,cpu_mean_us")
     for count in (1, 16):
         patterns = [f"T{i:02}-[0-9]{{6}}" for i in range(count)]
-        rules = NamedRules({"dlp_patterns": patterns})
+        rules = NamedRules({"dlp_patterns": patterns, **settings})
         value = f"T{count-1:02}-123456"
         name = f"pattern/{count-1}"
         for size in (1024, 65536, 1048576):
@@ -38,4 +41,12 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--with-code", action="store_true", help="also check a protected code fragment")
+    if parser.parse_args().with_code:
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "source.py"
+            source.write_text("abcdefghijklmnopqrstuvwxyz012345")
+            main({"dlp_code_files": [str(source)], "dlp_code_width": 32})
+    else:
+        main({})
