@@ -205,22 +205,26 @@ impl Scanner {
         })
     }
 
-    /// Fuse the clean check, replacement and tail for a complete MCP field.
-    /// The host still checks the released bytes and any embedded JSON.
-    fn _mask_tool(&self, py: Python<'_>, text: &str) -> PyResult<Option<Vec<u8>>> {
+    /// Return strict UTF-8 text after replacement, or None for unchanged text.
+    /// The host checks the result for residual and embedded matches.
+    fn _mask_tool<'py>(
+        &self,
+        py: Python<'py>,
+        text: &str,
+    ) -> PyResult<Option<Bound<'py, PyString>>> {
         let raw = text.as_bytes();
         let run = || -> PyResult<Option<Vec<u8>>> {
             if self.0.first_match(raw).is_none() {
                 return Ok(None);
             }
             let mut out = Vec::with_capacity(raw.len());
-            let mut stream = self.0.replacer_shared(b"[REDACTED]");
-            stream.push(raw, &mut out)?;
-            stream.finish(&mut out)?;
+            self.0.replace_field(raw, b"[REDACTED]", &mut out)?;
             Ok(Some(out))
         };
-        // Avoid a thread handoff for small blocks and metadata.
-        inspect_field(py, raw.len(), run)
+        // Never release a partial UTF-8 character left by a byte rule.
+        inspect_field(py, raw.len(), run)?
+            .map(|bytes| PyString::from_bytes(py, &bytes))
+            .transpose()
     }
 
     fn scan_chunks(&self, py: Python<'_>, chunks: Vec<Bound<'_, PyBytes>>) -> Option<HitTuple> {

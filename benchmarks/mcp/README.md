@@ -258,3 +258,63 @@ A local profile of 180 one-MiB escaped denials attributed 141 of 160 ms to Pytho
 | Array | 3,559 | 135 | 45,960 | 198 |
 
 Across the 32 conditions, the candidate had higher measured throughput than both the prior wheel and the Python reference in this run. All three passed every output and denial check. Single-worker p99 rose in three controls, from 5.46 to 5.96 µs on clean 256 B, 256 to 264 µs on sparse 1 MiB, and 461 to 464 µs on dense 1 MiB. With only 100 calls per row these tail estimates are noisy. This measures CPEX post-invoke processing on synthetic inputs. A separate [live ContextForge test](../../integration/optional/test_contextforge_live.py) verifies zero new target connections and zero requests on denial, including a late escaped identifier after 64 KiB. Its near miss reaches the target once and the return value is masked.
+
+## Borrowed MCP fields
+
+The post-invoke hook already has each complete string. It now borrows the
+UTF-8 input for `Policy::replace_field` and decodes directly into the Python
+result. The streaming and complete-field APIs share the marker writer.
+The hook still rejects broken UTF-8 and checks the transformed text for
+residual matches before release.
+
+On an Apple M2 with CPython 3.12.11 and CPEX 0.1.4, we ran the same
+[hook workload](hook_load.py) against release wheels built from
+`e1f75fb` and this checkout. The [baseline](field-masks-before.csv) and
+[candidate](field-masks-after.csv) each used 2,000 calls per condition.
+These 1 MiB fields contain one or 32 IDs per KiB, starting at byte zero.
+
+| IDs per KiB | Threads | p50 µs before → after | p99 µs before → after | Calls/s before → after |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1 | 168.54 → 132.75 | 212.29 → 160.88 | 5,003 → 6,206 |
+| 1 | 4 | 446.79 → 382.08 | 578.62 → 533.00 | 8,411 → 9,615 |
+| 32 | 1 | 414.98 → 368.04 | 521.88 → 426.67 | 2,207 → 2,520 |
+| 32 | 4 | 445.58 → 437.50 | 789.54 → 658.88 | 8,065 → 8,340 |
+
+The 256 B cases also gained throughput. Single-thread dense p99 rose from
+4.58 to 5.38 µs. A [discarded variant](field-masks-fused.csv) checked
+replacement bytes before returning to Python. With four threads and one ID
+per KiB, it reached 10,779 calls/s but p99 climbed to 1,460 µs. We kept
+the separate residual check for lower tail latency.
+
+A second 2,000-call sweep added clean text, split blocks and embedded
+JSON controls. Across the [32 baseline](field-before.csv) and
+[32 candidate](field-after.csv) cases, all eight mask cases improved
+throughput and p99. Eight controls had lower throughput, with the largest
+drop on single-thread escaped 1 MiB text (10,268 to 9,768 calls/s).
+The four-thread clean baseline had an unusually high p99 of 2,310 µs.
+These controls skip replacement, so their variation is a reason to repeat
+the measurements on the deployment host. Every call checked either the
+expected denial or exact output. Each worker also checked its input after
+the run.
+
+The [Python re comparison](field-re.csv) used 100 calls per condition
+in the same CPEX traversal. The native hook had higher throughput in all
+eight cases. For single-thread dense 256 B, Python re had lower p99
+(13.96 vs 20.92 µs). These measurements exclude network and tool execution.
+The short runs have only one observation above the reported p99.
+
+[Peak traced Python allocations](mask_memory.py) on dense ASCII dropped
+from [2,031,690 bytes](field-memory-before.csv) to
+[1,015,849 bytes](field-memory-after.csv). The warmed Unicode cases saved
+less. This measurement excludes native allocations and input construction.
+The hook CSVs include process peak RSS, thread CPU per call and p95.
+
+Run these commands with the candidate scripts and each installed wheel.
+Use the last command on the candidate to include the Python reference.
+
+```sh
+python -I benchmarks/mcp/hook_load.py --masks-only --native-only --samples 2000
+python -I benchmarks/mcp/hook_load.py --embedded --native-only --samples 2000
+python -I benchmarks/mcp/mask_memory.py
+python -I benchmarks/mcp/hook_load.py --masks-only
+```

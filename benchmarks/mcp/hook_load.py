@@ -60,7 +60,9 @@ def fixture(size, case):
     return [text], [text.replace("DEMO-123456", "[REDACTED]")]
 
 
-def worker(engine, workers, size, case):
+def worker(engine, workers, size, case, samples_per_run=100):
+    if workers < 1 or samples_per_run < 1 or samples_per_run % workers:
+        raise ValueError("samples must be a positive multiple of workers")
     plugin = StreamRedactPlugin(PluginConfig(
         name="bench", kind="bench", hooks=["tool_post_invoke"],
         config={"dlp_patterns": [PATTERN], "dlp_join_text_blocks": True}))
@@ -76,7 +78,7 @@ def worker(engine, workers, size, case):
         payload = ToolPostInvokePayload(name="logs", result={
             "content": [{"type": "text", "text": s} for s in parts]})
         samples = []
-        for i in range(5 + 100 // workers):
+        for i in range(5 + samples_per_run // workers):
             if i == 5:
                 start.wait()
                 cpu = time.thread_time_ns()
@@ -112,20 +114,24 @@ def worker(engine, workers, size, case):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--worker", nargs=4)
+    parser.add_argument("--samples", type=int, default=100, help="timed calls across all threads per condition")
+    parser.add_argument("--masks-only", action="store_true", help="only sparse and dense result masks")
     parser.add_argument("--native-only", action="store_true")
     parser.add_argument("--embedded", action="store_true", help="include embedded JSON and plain controls")
     args = parser.parse_args()
     if args.worker:
         engine, threads, size, case = args.worker
-        worker(engine, int(threads), int(size), case)
+        worker(engine, int(threads), int(size), case, args.samples)
     else:
         print("engine,workers,bytes,case,n,p50_us,p95_us,p99_us,cpu_us,calls_s,peak_rss_MiB", flush=True)
         cases = ("clean", "sparse", "dense", "split", "escaped")
-        if args.embedded:
+        if args.masks_only:
+            cases = ("sparse", "dense")
+        elif args.embedded:
             cases += ("nested", "unicode", "array")
         for size in (256, 1048576):
             for case in cases:
                 for threads in (1, 4):
                     for engine in (("native",) if args.native_only else ("re", "native")):
                         subprocess.run([sys.executable, "-I", __file__, "--worker",
-                                        engine, str(threads), str(size), case], check=True)
+                                        engine, str(threads), str(size), case, "--samples", str(args.samples)], check=True)

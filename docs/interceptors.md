@@ -47,7 +47,7 @@ require incompatible versions of rich. Use the [ContextForge plugin](mcp-gateway
 inside a compatible gateway. For raw JSON and SSE use the native Go relay.
 
 Run `python -I integration/optional/test_interceptors.py` against the installed
-wheel. Nine handler tests, six Python SDK tests and seven CPEX tests passed on Python 3.12. The [Go SDK probe](#go-interceptor-client) runs separately. See the [hook measurements](../benchmarks/mcp/README.md#decoded-hook-comparison).
+wheel. Ten handler tests, six Python SDK tests and seven CPEX tests passed on Python 3.12. The [Go SDK probe](#go-interceptor-client) runs separately. See the [hook measurements](../benchmarks/mcp/README.md#decoded-hook-comparison).
 
 ## Python SDK client
 

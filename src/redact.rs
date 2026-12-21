@@ -682,7 +682,7 @@ impl Policy {
         Replacer {
             policy: self.clone(),
             marker: marker.to_vec(),
-            buffer: Vec::with_capacity(16384 + self.overlap + 1),
+            buffer: Vec::with_capacity(crate::WINDOW + self.overlap + 1),
             context: 0,
             covered: 0,
             groups: 0,
@@ -707,7 +707,7 @@ impl Replacer {
         if self.failed {
             return Err(io::Error::other("replacement stream failed"));
         }
-        for chunk in data.chunks(16384) {
+        for chunk in data.chunks(crate::WINDOW) {
             self.buffer.extend_from_slice(chunk);
             let stop = self.buffer.len().saturating_sub(self.policy.overlap);
             if stop > self.context {
@@ -750,22 +750,83 @@ impl Replacer {
             self.groups = self.groups.saturating_add(1);
             Ok(())
         };
-        let pending = if let Some(fixed) = &self.policy.fixed {
-            Some(fixed.emit_with(&self.buffer, self.context, stop, self.covered, out, marker)?)
-        } else if let Some(columns) = &self.policy.columns {
-            Some(columns.emit_with(&self.buffer, self.context, stop, self.covered, out, marker)?)
-        } else {
-            None
+        self.covered =
+            self.policy
+                .emit_marked(&self.buffer, self.context..stop, self.covered, out, marker)?;
+        self.failed = false;
+        Ok(())
+    }
+}
+
+impl Policy {
+    /// Replace overlapping groups in a complete borrowed field. Returns the
+    /// marker count. As with [Replacer], a write error may leave partial output.
+    /// Stage the output privately if it needs a final check before release.
+    ///
+    /// ```
+    /// use streamredact::Policy;
+    /// let policy = Policy::compile(&["abc", "bcd"], &[]).unwrap();
+    /// let mut output = Vec::new();
+    /// let count = policy.replace_field(b"abcdabc!", b"*", &mut output).unwrap();
+    /// assert_eq!(count, 2);
+    /// assert_eq!(output, b"**!");
+    /// ```
+    pub fn replace_field<W: Write + ?Sized>(
+        &self,
+        data: &[u8],
+        marker: &[u8],
+        out: &mut W,
+    ) -> io::Result<u64> {
+        let mut groups = 0u64;
+        let mut write_marker = |sink: &mut W| {
+            sink.write_all(marker)?;
+            groups = groups.saturating_add(1);
+            Ok(())
         };
-        if let Some(covered) = pending {
-            self.covered = covered;
-            self.failed = false;
-            return Ok(());
+        if self.fixed.is_some() || self.columns.is_some() {
+            self.emit_marked(data, 0..data.len(), 0, out, write_marker)?;
+        } else {
+            // Bound repeated searches for mixed policies. Borrow one byte
+            // of left context and the normal lookahead at each boundary.
+            let mut covered = 0;
+            for from in (0..data.len()).step_by(crate::WINDOW) {
+                let base = from.saturating_sub(1);
+                let stop = (from + crate::WINDOW).min(data.len());
+                let end = (stop + self.overlap).min(data.len());
+                covered = self.emit_marked(
+                    &data[base..end],
+                    from - base..stop - base,
+                    covered,
+                    out,
+                    &mut write_marker,
+                )?;
+            }
         }
-        let mut cursor = self.context;
-        let mut keep = cursor + self.covered;
+        Ok(groups)
+    }
+
+    fn emit_marked<W: Write + ?Sized>(
+        &self,
+        data: &[u8],
+        starts: std::ops::Range<usize>,
+        covered: usize,
+        out: &mut W,
+        mut marker: impl FnMut(&mut W) -> io::Result<()>,
+    ) -> io::Result<usize> {
+        let std::ops::Range {
+            start: from,
+            end: stop,
+        } = starts;
+        if let Some(fixed) = &self.fixed {
+            return fixed.emit_with(data, from, stop, covered, out, marker);
+        }
+        if let Some(columns) = &self.columns {
+            return columns.emit_with(data, from, stop, covered, out, marker);
+        }
+        let mut cursor = from;
+        let mut keep = cursor + covered;
         while cursor < stop {
-            let Some(hit) = self.policy.deletion_range(&self.buffer, cursor) else {
+            let Some(hit) = self.deletion_range(data, cursor) else {
                 break;
             };
             if hit.start >= stop {
@@ -773,19 +834,16 @@ impl Replacer {
             }
             // Starts inside the preceding range can extend it across pushes.
             if hit.start >= keep {
-                out.write_all(&self.buffer[keep..hit.start])?;
-                out.write_all(&self.marker)?;
-                self.groups = self.groups.saturating_add(1);
+                out.write_all(&data[keep..hit.start])?;
+                marker(out)?;
             }
             keep = keep.max(hit.end);
             cursor = hit.start + 1;
         }
         if keep < stop {
-            out.write_all(&self.buffer[keep..stop])?;
+            out.write_all(&data[keep..stop])?;
         }
-        self.covered = keep.saturating_sub(stop);
-        self.failed = false;
-        Ok(())
+        Ok(keep.saturating_sub(stop))
     }
 }
 
