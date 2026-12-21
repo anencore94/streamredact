@@ -83,6 +83,20 @@ class Hooks(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(post.modified_payload)
         self.assertNotIn("DEMO-", str(post))
 
+    async def test_space_separated_blocks(self):
+        plugin = StreamRedactPlugin(PluginConfig(
+            name="spaced", kind="streamredact_adapter.contextforge.StreamRedactPlugin",
+            hooks=["tool_post_invoke"], config={"dlp_patterns": [r"DEMO [0-9]{6}"],
+                                               "dlp_join_text_blocks": True, "dlp_text_block_separator": " "}))
+        for tail, allowed in (("123456", False), ("12345X", True)):
+            result = {"content": [{"type": "text", "text": t} for t in ("DEMO", tail)]}
+            post = await plugin.tool_post_invoke(ToolPostInvokePayload(name="logs", result=result), self.context)
+            self.assertEqual(post.continue_processing, allowed)
+            if allowed:
+                self.assertEqual(post.modified_payload.result, result)
+            else:
+                self.assertIsNone(post.modified_payload)
+
     async def test_closed(self):
         for result in [{}, {"content": [{"type": "image"}]}, {"content": [], "DEMO-123456": 1}]:
             out = await self.plugin.tool_post_invoke(

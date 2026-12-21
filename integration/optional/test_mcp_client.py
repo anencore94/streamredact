@@ -65,6 +65,20 @@ def service(middleware=None, extensions=None):
 
 
 class ClientTests(unittest.IsolatedAsyncioTestCase):
+    async def test_extension_checks_rendered_view(self):
+        from streamredact_adapter.mcp_extension import INVOKE, Envelope, InterceptorExtension
+
+        extension = InterceptorExtension([r"DEMO [0-9]{6}"], join_text_blocks=True, text_block_separator=" ")
+        with service(extensions=[extension]) as (url, _, _):
+            async with Client(url) as policy:
+                parts = [{"type": "text", "text": s} for s in ("DEMO", "123456")]
+                with self.assertRaises(MCPError) as denied:
+                    await policy.request(INVOKE, Envelope(
+                        name="streamredact-mask", phase="response", event="tools/call",
+                        payload={"content": parts}))
+                self.assertEqual(denied.exception.code, -32000)
+                self.assertNotIn("DEMO", str(denied.exception))
+
     async def test_extension_http(self):
         from streamredact_adapter.mcp_extension import INVOKE, LIST, Envelope, InterceptorExtension
 

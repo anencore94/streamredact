@@ -47,7 +47,7 @@ require incompatible versions of rich. Use the [ContextForge plugin](mcp-gateway
 inside a compatible gateway. For raw JSON and SSE use the native Go relay.
 
 Run `python -I integration/optional/test_interceptors.py` against the installed
-wheel. Seven handler tests, five Python SDK tests and five CPEX tests passed on Python 3.12. The [Go SDK probe](#go-interceptor-client) runs separately. See the [hook measurements](../benchmarks/mcp/README.md#decoded-hook-comparison).
+wheel. Nine handler tests, six Python SDK tests and seven CPEX tests passed on Python 3.12. The [Go SDK probe](#go-interceptor-client) runs separately. See the [hook measurements](../benchmarks/mcp/README.md#decoded-hook-comparison).
 
 ## Python SDK client
 
@@ -189,7 +189,47 @@ of one result, including decoded values if it forms JSON. For example,
 The host must discard the whole result on denial. This happens after tool
 execution and does not undo side effects. Safe results retain their original
 block boundaries. The extra check allocates a joined string, so bound result
-sizes. It does not combine metadata, separate calls or text with separators.
+sizes, block counts and separator length. It does not combine metadata or
+separate calls.
+
+### Match the host's separator
+
+LiteLLM's Responses MCP result formatter inserts one space between text
+blocks. A policy matching `DEMO [0-9]{6}` would miss `DEMO` and `123456`
+if it only inspected the individual blocks or joined them without a space.
+Run the response hook before passing the result to the formatter.
+
+```python
+from streamredact_adapter.interceptors import Interceptors
+
+hooks = Interceptors(
+    [r"DEMO [0-9]{6}"], join_text_blocks=True, text_block_separator=" ",
+)
+```
+
+Use the same keywords on `InterceptorExtension` and FastMCP's
+`StreamRedactMiddleware`. For a host that inserts a newline, set
+`text_block_separator="\n"`. ContextForge accepts the corresponding
+settings under the plugin's `config` key.
+
+```yaml
+dlp_patterns: ['DEMO [0-9]{6}']
+dlp_join_text_blocks: true
+dlp_text_block_separator: " "
+```
+
+The default separator is empty. A nonempty separator requires joined
+checks. Each check uses one exact separator, including around empty blocks.
+If the host filters, trims or rewrites blocks, inspect its final rendered
+text too. This option covers text blocks in one MCP result. The LiteLLM
+guardrail's `dlp_join_tool_results` option covers adjacent tool results.
+
+The [SDK test](../integration/optional/test_litellm_clients.py) uses
+LiteLLM 1.113.0 and 1.115.0.dev1's formatter on synthetic text blocks and
+sends allowed output through the OpenAI client and a local Responses proxy.
+The protected pair opens zero provider connections and sends zero bytes.
+The near miss reaches the provider once. The test wires the hook explicitly.
+It does not exercise automatic MCP server discovery inside LiteLLM.
 
 ## Go interceptor client
 
