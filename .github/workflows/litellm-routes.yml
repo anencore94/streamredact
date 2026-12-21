@@ -60,7 +60,7 @@ jobs:
       - name: Install the pinned gateways and selected scanner
         shell: bash
         run: |
-          spec='streamredact[litellm,gateway]==0.2.2'
+          spec='streamredact[litellm,gateway]==0.3.0'
           if [[ "$PACKAGE" == checkout ]]; then spec='./bindings/python[litellm,gateway]'; fi
           python -m pip install --config-settings=maturin.build-args=--locked \
             "$spec" 'litellm[proxy]==1.115.0.dev1' 'litellm-proxy==1.115.0.dev1' \

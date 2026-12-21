@@ -2,7 +2,7 @@
 
 A proxy already has UTF-8 JSON on the wire. It needs to hide a ticket in each message but preserve the original audit field, whitespace, number spelling and escapes. The Rust adapter validates JSON syntax and decodes selected text as it arrives. It never builds an object tree or serializes the document again.
 
-**Development checkout only.** The published 0.2.2 crate does not include this API. The Python and Go gateways keep their existing behavior.
+**Available in 0.3.0.** Use the Rust crate, the Python wheel or the native Go binding from the tagged source. Existing gateway policies stay unchanged.
 
 ## Try the filter
 
@@ -75,7 +75,7 @@ Each selected parent object must contain exactly one string role. Key and value 
 
 ## Python binary streams
 
-Build the development wheel from this checkout. The Rust extension drives blocking binary file objects incrementally. Pass paths as a sequence. Omit `when` for unconditional filtering.
+Install with `python -m pip install streamredact==0.3.0`. The Rust extension drives blocking binary file objects incrementally. Pass paths as a sequence. Omit `when` for unconditional filtering.
 
 ```python
 from io import BytesIO

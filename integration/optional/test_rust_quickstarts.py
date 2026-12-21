@@ -18,7 +18,7 @@ class RustQuickstarts(unittest.TestCase):
                 (ROOT / "examples/streaming/gzip_log.rs").read_bytes())
             (project / "Cargo.toml").write_text(
                 '[package]\nname = "log-filter"\nversion = "0.0.0"\nedition = "2024"\n'
-                '[dependencies]\nstreamredact = "=0.2.2"\nflate2 = "=1.1.11"\n', encoding="utf-8")
+                '[dependencies]\nstreamredact = "=0.3.0"\nflate2 = "=1.1.11"\n', encoding="utf-8")
             subprocess.run(["cargo", "build", "--quiet", "--target-dir", "target"], cwd=project, check=True, timeout=180)
 
             def run(data):
@@ -43,7 +43,7 @@ class RustQuickstarts(unittest.TestCase):
             binaries.mkdir(parents=True)
             (project / "Cargo.toml").write_text(
                 '[package]\nname = "guide-check"\nversion = "0.0.0"\nedition = "2024"\n'
-                '[dependencies]\nstreamredact = "=0.2.2"\n', encoding="utf-8")
+                '[dependencies]\nstreamredact = "=0.3.0"\n', encoding="utf-8")
             for name, programs in [("CRATE.md", ["quickstart"]), ("README.md", ["excerpt", "scan"])]:
                 guide = (ROOT / name).read_text(encoding="utf-8")
                 blocks = re.findall(r"^```rust\n(.*?)^```$", guide, re.M | re.S)
