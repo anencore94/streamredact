@@ -354,7 +354,10 @@ func (e *Engine) single(ctx context.Context, data []byte) (*Hit, error) {
 
 // ScanChunks treats all chunks as one logical field.
 func (e *Engine) ScanChunks(ctx context.Context, chunks ...[]byte) (*Hit, error) {
-	if e != nil && len(e.native) > 0 && len(chunks) == 1 && len(chunks[0]) <= chunkSize {
+	// Large cancelable fields retain the 64 KiB cancellation checkpoints.
+	// Without a Done channel the caller can lend the whole field at once.
+	if e != nil && len(e.native) > 0 && len(chunks) == 1 && len(chunks[0]) <= MaxFieldBytes &&
+		(len(chunks[0]) <= chunkSize || ctx.Done() == nil) {
 		return e.single(ctx, chunks[0])
 	}
 	f, err := e.Begin(ctx)

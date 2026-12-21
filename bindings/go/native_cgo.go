@@ -17,7 +17,7 @@ sdlp_worker *sdlp_v1_new(const uint8_t *, size_t);
 sdlp_worker *sdlp_v1_clone(const sdlp_worker *);
 int32_t sdlp_v1_begin(sdlp_worker *);
 int32_t sdlp_v1_push(sdlp_worker *, const uint8_t *, size_t);
-sdlp_verdict sdlp_v1_field(const sdlp_worker *, const uint8_t *, size_t);
+sdlp_verdict sdlp_v1_complete(const sdlp_worker *, const uint8_t *, size_t);
 sdlp_verdict sdlp_v1_finish(sdlp_worker *);
 void sdlp_v1_reset(sdlp_worker *);
 void sdlp_v1_free(sdlp_worker *);
@@ -156,7 +156,7 @@ func (w *rustWorker) single(data []byte) (*Hit, error) {
 	if w.handle == nil || len(w.scratch) != 0 {
 		return nil, ErrUnavailable
 	}
-	return unpack(C.sdlp_v1_field(w.handle, (*C.uint8_t)(unsafe.Pointer(unsafe.SliceData(data))), C.size_t(len(data))))
+	return unpack(C.sdlp_v1_complete(w.handle, (*C.uint8_t)(unsafe.Pointer(unsafe.SliceData(data))), C.size_t(len(data))))
 }
 
 func unpack(v C.sdlp_verdict) (*Hit, error) {
