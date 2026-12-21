@@ -99,6 +99,31 @@ This checks one field locally. Verify the configured route and provider separate
 
 The [live proxy tests](test_litellm_unified.py) count accepted connections, body bytes and complete POSTs at a loopback provider. They check all three client routes, plus a Chat function call with a 1 MiB argument. For streamed replies the mock splits a synthetic protected value across two SSE events. The client checks the denial and both halves of the value. A clean control reconstructs the text from deltas and checks the terminal event for the client protocol.
 
+### Verify tool replies
+
+Run the following from a development checkout in an isolated Python 3.12
+environment. The suite starts its own LiteLLM proxy and synthetic provider
+on loopback. It needs no provider credentials.
+
+```sh
+python -m pip install './bindings/python[litellm]' 'litellm[proxy]==1.113.0'
+python -E -s integration/test_litellm_unified.py -v
+```
+
+The tool cases exercise Chat, Messages and Responses clients with both
+`block` and `mask`, with and without streaming. The Messages client uses
+LiteLLM's translation to the OpenAI-compatible mock. The test splits a
+Unicode escape **inside** the JSON argument across two provider events.
+A clean reply must preserve the function name, decoded arguments and
+terminal event. A denied reply must expose neither the name nor either
+fragment's test marker.
+
+Configure both `pre_call` and `post_call`. On request denial the mock
+records zero additional connections, bytes and POSTs. On reply denial the
+provider has already received the request. Clients should check for
+stream errors even when the initial HTTP status is 200. Keep tool execution
+behind a successful, complete verdict.
+
 The installed-wheel scenarios run with LiteLLM 1.113.0. The checkout Python route job also runs this suite with the gateway benchmark's pinned version. Its `unified.json` artifact records the cost of `apply_guardrail` on extracted 32 B, 64 KiB and 1 MiB string arguments for permitted and denied calls. See the [workload](../benchmarks/litellm/unified.py).
 
 ## Start the front proxy
