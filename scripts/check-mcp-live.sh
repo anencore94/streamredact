@@ -16,6 +16,10 @@ forge="$stage/forge/bin/python"
 (cd "$(cat dist/native/bundle-path)/go" && go build -tags streamredact_native -o "$stage/relay" ./cmd/streamredact-mcp)
 "$sdk" -I examples/mcp/smoke.py "$stage/relay"
 "$sdk" -I integration/optional/test_mcp_session.py "$stage/relay"
+# Standalone FastMCP 3 uses the 1.x SDK. Keep it out of the CPEX environment.
+"$sdk" -I -m pip install --config-settings=maturin.build-args=--locked './bindings/python[fastmcp]'
+"$sdk" -I examples/mcp/fastmcp_demo.py
+"$sdk" -I integration/optional/test_fastmcp.py
 "$forge" -I integration/optional/test_mcp_client.py
 (cd integration/optional/interceptorhost && go build -mod=readonly -o "$stage/interop" .)
 "$forge" -I integration/optional/test_mcp_go.py "$stage/interop"

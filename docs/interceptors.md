@@ -249,3 +249,53 @@ probe=$(mktemp -d)
 (cd integration/optional/interceptorhost && go build -mod=readonly -o "$probe/client" .)
 python -I integration/optional/test_mcp_go.py "$probe/client"
 ```
+
+## FastMCP 3 server
+
+Use this checkout integration for a standalone FastMCP server that executes
+foreground tools. It runs inside the server. A client can keep its existing
+MCP configuration. In a fresh Python 3.12 environment, run these commands from
+the repository root.
+
+```sh
+python -m pip install './bindings/python[fastmcp]'
+python -I examples/mcp/fastmcp_demo.py
+python -I integration/optional/test_fastmcp.py
+```
+
+The [demo](../examples/mcp/fastmcp_demo.py) needs no network or API key.
+It blocks an escaped identifier before execution. A public query runs once
+and returns `Found record [REDACTED]`. The extra pins standalone FastMCP 3.4.16
+and MCP 1.30.0. Use a separate environment for the MCP 2.4 SDK examples.
+
+```python
+from fastmcp import FastMCP
+from streamredact_adapter.fastmcp import StreamRedactMiddleware
+
+server = FastMCP("reports")
+server.add_middleware(StreamRedactMiddleware(
+    [r"DEMO-[0-9]{6}"], join_text_blocks=True,
+))
+```
+
+Install the middleware once. Keep the checked arguments unchanged until
+execution and return the checked result unchanged. If other middleware
+rewrites values, repeat the check at the final boundary. Make sure your
+output schema accepts the replacement marker.
+
+- The server receives the client's request. The hook checks the tool name,
+  decoded arguments and request metadata before the handler runs. The
+  [loopback test](../integration/optional/test_fastmcp.py) verifies zero
+  connections to the handler's HTTP target for a denied 1 MiB request.
+  The near miss reaches that target once. For zero bytes to the MCP server
+  itself, enforce the policy on the client or at an earlier gateway.
+- After execution, the hook builds a new result with masked text, structured
+  content and metadata. Errors, unsupported content and remaining matches
+  return a generic tool error. A denied result cannot undo a side effect.
+  The tests include three concurrent Streamable HTTP clients.
+- Background task submissions and calls without an MCP request context are
+  rejected. This hook covers foreground tool calls only. Resources, prompts,
+  progress messages and server logs require separate controls. FastMCP can
+  log a handler exception before middleware receives it. Keep private values
+  out of exceptions and apply a log filter. The host owns transport limits,
+  authentication and duplicate keys already lost during protocol decoding.
