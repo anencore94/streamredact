@@ -1,7 +1,6 @@
 package bifrostdlp
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"reflect"
@@ -10,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	dlp "github.com/anencore94/streamredact/bindings/go"
+	"github.com/anencore94/streamredact/bindings/go/internal/inspect"
 	"github.com/anencore94/streamredact/bindings/go/internal/sdk"
 	"github.com/maximhq/bifrost/core/schemas"
 )
@@ -209,8 +209,7 @@ func inspectText(ctx context.Context, e *dlp.Engine, data []byte) error {
 	if err := scanParts(ctx, e, data); err != nil {
 		return err
 	}
-	trimmed := bytes.TrimSpace(data)
-	if len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[') && json.Valid(trimmed) {
+	if trimmed := inspect.Container(data); trimmed != nil {
 		return e.InspectJSON(ctx, trimmed)
 	}
 	return nil

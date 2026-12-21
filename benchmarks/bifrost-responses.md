@@ -138,3 +138,44 @@ Run at both revisions from the same native build as above in
 go test -p 3 -tags streamredact_native -mod=readonly -run '^Test(TextParts|JoinedBoundaries|Responses)' \
   -bench '^BenchmarkTextParts$' -benchmem -benchtime 250ms -count=3 .
 ```
+
+## Embedded JSON across text blocks
+
+A CPU profile of the 1 MiB JSON case at `c38dc10` attributed 60.6% of
+samples cumulatively to `encoding/json.Valid`. The first block ends inside
+a long string. The concatenation completes a valid JSON object. The OpenAI
+wire form adds a literal newline inside the string. Checking all three
+with a general parser repeatedly traversed the same payload.
+
+The [container check](../bindings/go/internal/inspect/container.go) rejects
+impossible closing delimiters before syntax validation and recognizes
+compact objects and arrays containing one plain string of total document
+size at least 4096 bytes. Escaped or more complex inputs still use
+`encoding/json`. The Go 1.27 jsonv2 reader borrows tokens for the same
+shape. All keys and values still go through the regular inspection walker.
+
+Run the multipart command above at `c38dc10`, `2faa5bf` and this revision.
+The table shows medians of three Go benchmark means in microseconds on
+the same Apple M2, Go 1.27.4 and native engine. [Raw samples](bifrost-containers.csv)
+include allocations. The short and plain text cases are controls.
+
+| Case | Prior | Container check | With borrowed tokens |
+| --- | ---: | ---: | ---: |
+| short | 16.01 | 16.02 | 16.75 |
+| large | 429.12 | 437.24 | 440.07 |
+| escape | 444.86 | 445.74 | 446.53 |
+| split | 304.16 | 304.85 | 304.48 |
+| json | 4277.24 | 1793.43 | 1409.98 |
+
+The JSON case improved about 3×. Control medians were 0.1–4.6% slower
+in this short run, so these results do not establish a benefit for plain
+text. The JSON case still allocates a roughly 1 MiB
+buffer for the two joined forms. The result describes SDK inspection on
+this fixture and excludes network and model time. To repeat the profile
+in `bindings/go/bifrost` with the native backend:
+
+```sh
+go test -tags streamredact_native -run '^$' -bench '^BenchmarkTextParts$/^json$' \
+  -benchtime 4s -cpuprofile cpu.out -o parts.test .
+go tool pprof -top parts.test cpu.out
+```

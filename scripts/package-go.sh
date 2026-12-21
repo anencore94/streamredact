@@ -24,6 +24,7 @@ for part in . bifrost kagent; do
 done
 mkdir -p "$out/go/internal/inspect" "$out/go/internal/sdk" "$out/go/internal/sdktest" "$out/go/internal/loadtest"
 for src in json_stream.go json_stream_cgo.go json_stream_cgo_test.go engine.go engine_test.go json.go json_test.go \
+    internal/inspect/container.go internal/inspect/container_test.go \
     internal/inspect/json.go internal/inspect/json_borrow.go internal/inspect/json_compat.go internal/inspect/json_borrow_test.go internal/inspect/observe_test.go \
     internal/sdktest/suite.go internal/sdktest/suite_test.go internal/loadtest/load.go internal/loadtest/load_test.go \
     internal/sdk/view.go internal/sdk/view_test.go bifrost/mcp.go bifrost/mcp_result.go bifrost/mcp_test.go bifrost/fields.go bifrost/fields_test.go bifrost/responses.go bifrost/responses_test.go kagent/fields.go kagent/fields_test.go \

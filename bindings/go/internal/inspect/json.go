@@ -35,8 +35,7 @@ func (s *State) String(data []byte, level int) error {
 	if err := s.Scan(data); err != nil {
 		return err
 	}
-	b := bytes.TrimSpace(data)
-	if len(b) > 0 && (b[0] == '{' || b[0] == '[') && json.Valid(b) {
+	if b := Container(data); b != nil {
 		return s.Document(b, level+1)
 	}
 	return nil
