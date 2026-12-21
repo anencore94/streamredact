@@ -28,6 +28,33 @@ func main() {
 	cs, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: os.Args[1]}, nil)
 	check(err == nil, "connect")
 	defer cs.Close()
+	if len(os.Args) == 4 {
+		ch, err := discover(ctx, cs)
+		if os.Args[3] == "missing-hook" {
+			check(err == denied && ch == nil, "incomplete discovery")
+			return
+		}
+		check(err == nil, "discover")
+		path, want, expected := "public", "ok", error(nil)
+		switch os.Args[3] {
+		case "deny":
+			path, want, expected = "DEMO-123456", "", denied
+		case "missing":
+			want, expected = "", denied
+		case "mask":
+			path, want = "secret", "found [REDACTED]"
+		case "embedded", "error":
+			path, want, expected = os.Args[3], "", withheld
+		case "missing-mask":
+			path, want, expected = "secret", "", withheld
+		case "clean":
+		default:
+			panic("unknown scenario")
+		}
+		text, err := guardedRead(ctx, ch, os.Args[2], path)
+		check(text == want && err == expected, "unexpected host verdict: "+os.Args[3])
+		return
+	}
 	all, err := mcp.CallCustomMethod[*i.ListParams, *i.ListResult](ctx, cs, i.MethodList, nil)
 	check(err == nil && len(all.Interceptors) == 2, "list without params")
 	listed, err := mcp.CallCustomMethod[*i.ListParams, *i.ListResult](ctx, cs, i.MethodList, &i.ListParams{Event: i.EventToolsCall})
