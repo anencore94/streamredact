@@ -181,3 +181,11 @@ On the same M2 setup, install the baseline wheel at `bc551c6`, the candidate twi
 | Repeated Unicode escapes | 841 | 859 |
 
 The Rust decoder consumes adjacent short escapes together. Long Unicode escape sequences still fall back to Python. The 64 B clean control went from 9.68 to 9.75 µs. Tail latency varied between runs, particularly for tab-separated rows. These measurements cover the callback with a single caller. The [proxy tests](../../integration/test_litellm_unified.py) separately verify dispatch and blocking over HTTP.
+
+### Concurrent tool fields
+
+Run `python -I benchmarks/litellm/result_threads.py native` with the [baseline wheel at eb2d9f1](threads-before.csv) and [candidate wheel](threads-after.csv) installed in turn. Run the same command with `python` as the final argument for [CPython JSON and re](threads-python.csv). This isolates the decoded field check. Raw text scanning, LiteLLM, HTTP and scheduling before a worker starts are excluded. Both implementations use the same ASCII case-insensitive pattern on separate decoded fields. Each thread alternates an escaped late match with an escaped near miss and checks every verdict.
+
+On Apple M2 and Python 3.12.11, four threads checking plain 256 B results went from 341k to 2.22M checks/s when the binding kept the GIL for small inputs. The Python reference handled 292k/s. The native path still releases the GIL above 256 B. For 1 MiB plain results it handled 42,938/s versus 41,269/s before. For 256 B Unicode-heavy inputs, Python won at 354k/s versus 288k/s. The native fallback for nested 1 MiB results reached only 1,198/s and had 25 ms p99.
+
+Each thread warms up eight times then runs 20,000 small or 120 large checks. Throughput includes thread scheduling between first start and last finish. Percentiles time individual calls in µs. Mean thread CPU per check includes timing and verification. RSS is the cumulative process peak in KiB, including the runtime, fixtures and timing samples. One run per engine cannot establish a stable tail latency bound.

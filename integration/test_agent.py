@@ -225,6 +225,20 @@ class NativeToolVerdictTests(unittest.TestCase):
                 expected = None
             self.assertEqual(_tool_string_fields(text), expected, repr(text))
 
+    def test_tool_verdict_across_thread_release_threshold(self):
+        scanner = Scanner(["DEMO-[0-9]{6}"])
+        for size in (255, 256, 257):
+            for name in ("", "read", "도구"):
+                for suffix, expected in [(r"demo-12345\u0036", [0]), (r"demo-12345\u0058", [])]:
+                    content = '{"text":"🙂' + suffix + '"}'
+                    pad = size - len((name + content).encode())
+                    text = content.replace("🙂", "🙂" + "x" * pad)
+                    self.assertEqual(len((name + text).encode()), size)
+                    if name:
+                        self.assertEqual(scanner._tool_rules(name, text), expected)
+                    else:
+                        self.assertEqual(scanner._result_rules(text), expected)
+
     def test_borrowed_argument_crosses_windows(self):
         scanner = Scanner([r"\bDEMO-[0-9]{6}\b", r"\bALTERNATE\b"])
         for width in (16384, 32768, 1048576):
