@@ -127,3 +127,29 @@ func FuzzInspectJSON(f *testing.F) {
 		}
 	})
 }
+
+func TestLargeEmbeddedContainers(t *testing.T) {
+	e := newEngine(t, 1)
+	pad := strings.Repeat("a", 65536)
+	for _, tc := range []struct {
+		field string
+		want  error
+	}{
+		{`{"text":"` + pad + `"}`, nil},
+		{`["` + pad + `"]`, nil},
+		{`{"text":"` + pad + `DEMO-12345\u0036"}`, ErrBlocked},
+		{`["` + pad + `DEMO-12345\u0036"]`, ErrBlocked},
+		{`{"text":"` + pad + `","\u0074ext":true}`, ErrInvalid},
+		{`{"text":"` + pad + `DEMO-12345\u0036"`, nil},
+		{`{"text":"` + pad + "\n" + `DEMO-12345\u0036"}`, nil},
+		{`{"text":"` + pad + `DEMO-123456`, ErrBlocked},
+	} {
+		doc, err := json.Marshal([]string{tc.field})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := e.InspectJSON(context.Background(), doc); !errors.Is(got, tc.want) {
+			t.Fatalf("tail %q got %v want %v", tc.field[len(tc.field)-25:], got, tc.want)
+		}
+	}
+}
