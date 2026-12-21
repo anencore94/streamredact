@@ -5,6 +5,7 @@ package streamredact
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"strings"
@@ -105,5 +106,45 @@ func TestJSONStreamRejectsUnsupportedPolicy(t *testing.T) {
 	var out bytes.Buffer
 	if _, err = e.RedactJSON(context.Background(), strings.NewReader(`"DEMO-123456"`), &out, JSONOptions{Paths: []string{"$"}}); err != ErrInvalid || out.Len() != 0 {
 		t.Fatal(err)
+	}
+}
+
+func TestMaskText(t *testing.T) {
+	ctx := context.Background()
+	e, err := NewNative(ctx, []byte(`{"dlp_patterns":["DEMO-[0-9]{6}\\b","abc","bcdef"]}`), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { e.Close() })
+	opts := JSONOptions{Paths: []string{"$"}, Replacement: "[REDACTED]"}
+	for _, size := range []int{0, 1, 16380, 65531, 1048576} {
+		for _, tail := range []string{"", "DEMO-1234567", "abcdef", "DEMO-123456\n한글🙂\"\\<>", strings.Repeat("abc ", 1000)} {
+			input := strings.Repeat(" ", size) + tail
+			doc, _ := json.Marshal(input)
+			var out bytes.Buffer
+			report, err := e.RedactJSON(ctx, bytes.NewReader(doc), &out, opts)
+			var expected string
+			if err != nil || json.Unmarshal(out.Bytes(), &expected) != nil {
+				t.Fatal("invalid oracle", err)
+			}
+			got, count, err := e.MaskText(ctx, input)
+			if err != nil || got != expected || count != report.Replacements {
+				t.Fatalf("size=%d, tail bytes=%d, got count=%d want=%d err=%v", size, len(tail), count, report.Replacements, err)
+			}
+		}
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if out, n, err := e.MaskText(canceled, "abc"); err != context.Canceled || out != "" || n != 0 {
+		t.Fatal("cancellation")
+	}
+	for _, bad := range []string{"abc\xff", strings.Repeat("abc", MaxFieldBytes/10+1)} {
+		if out, n, err := e.MaskText(ctx, bad); err != ErrInvalid || out != "" || n != 0 {
+			t.Fatal("invalid input or expanded result not withheld", err)
+		}
+	}
+	e.Close()
+	if out, n, err := e.MaskText(ctx, "abc"); err != ErrUnavailable || out != "" || n != 0 {
+		t.Fatal("closed engine")
 	}
 }

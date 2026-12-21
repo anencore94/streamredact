@@ -12,6 +12,11 @@ void sdlp_v1_free(sdlp_worker *);
 extern intptr_t sdlpGoTransfer(uintptr_t,uint8_t *,size_t,int32_t);
 sdlp_json_report sdlp_v1_json(const sdlp_worker *,const uint8_t *,size_t,uintptr_t,
     intptr_t (*)(uintptr_t,uint8_t *,size_t,int32_t));
+sdlp_json_report sdlp_v1_mask_text(const sdlp_worker *,const uint8_t *,size_t,uintptr_t,
+    intptr_t (*)(uintptr_t,uint8_t *,size_t,int32_t));
+static inline sdlp_json_report runMask(sdlp_worker *w, const uint8_t *text, size_t len, uintptr_t h) {
+    return sdlp_v1_mask_text(w,text,len,h,sdlpGoTransfer);
+}
 static inline sdlp_json_report runJSON(sdlp_worker *w, uint8_t *config, size_t len, uintptr_t h) {
     return sdlp_v1_json(w,config,len,h,sdlpGoTransfer);
 }
@@ -23,6 +28,7 @@ import (
 	"encoding/json"
 	"io"
 	"runtime/cgo"
+	"strings"
 	"unicode/utf8"
 	"unsafe"
 )
@@ -116,6 +122,53 @@ func (e *Engine) redactNativeJSON(ctx context.Context, src io.Reader, dst io.Wri
 	if err != nil || len(config) > chunkSize {
 		return JSONReport{}, ErrInvalid
 	}
+	return e.runTransfer(ctx, src, dst, config, "")
+}
+
+// MaskText replaces matching spans of a decoded UTF-8 field with [REDACTED].
+// Only native pattern policies are supported. No partial output is returned.
+// This method does not inspect embedded JSON or authorize a release.
+func (e *Engine) MaskText(ctx context.Context, text string) (string, uint64, error) {
+	if err := ctx.Err(); err != nil {
+		return "", 0, err
+	}
+	if e == nil || len(e.native) == 0 {
+		return "", 0, ErrUnavailable
+	}
+	if len(text) > MaxFieldBytes || !utf8.ValidString(text) {
+		return "", 0, ErrInvalid
+	}
+	dst := &textSink{hint: len(text)}
+	report, err := e.runTransfer(ctx, nil, dst, nil, text)
+	if err != nil {
+		return "", 0, err
+	}
+	if report.Replacements == 0 {
+		return text, 0, nil
+	}
+	result := dst.String()
+	if !utf8.ValidString(result) {
+		return "", 0, ErrInvalid
+	}
+	return result, report.Replacements, nil
+}
+
+type textSink struct {
+	strings.Builder
+	hint int
+}
+
+func (s *textSink) Write(data []byte) (int, error) {
+	if len(data) > MaxFieldBytes-s.Len() {
+		return 0, ErrInvalid
+	}
+	if s.Len() == 0 {
+		s.Grow(s.hint)
+	}
+	return s.Builder.Write(data)
+}
+
+func (e *Engine) runTransfer(ctx context.Context, src io.Reader, dst io.Writer, config []byte, text string) (JSONReport, error) {
 	// Lease a slot, but never hold its mutex while calling user code. The clone
 	// keeps the policy alive if Close runs during a read or write.
 	var slot *worker
@@ -141,8 +194,13 @@ func (e *Engine) redactNativeJSON(ctx context.Context, src io.Reader, dst io.Wri
 	t := &transfer{ctx: ctx, done: e.done, src: src, dst: dst}
 	h := cgo.NewHandle(t)
 	defer h.Delete()
-	report := C.runJSON(clone, (*C.uint8_t)(unsafe.Pointer(&config[0])), C.size_t(len(config)), C.uintptr_t(h))
-	if err = t.check(); err != nil {
+	var report C.sdlp_json_report
+	if config == nil {
+		report = C.runMask(clone, (*C.uint8_t)(unsafe.Pointer(unsafe.StringData(text))), C.size_t(len(text)), C.uintptr_t(h))
+	} else {
+		report = C.runJSON(clone, (*C.uint8_t)(unsafe.Pointer(&config[0])), C.size_t(len(config)), C.uintptr_t(h))
+	}
+	if err := t.check(); err != nil {
 		return JSONReport{}, err
 	}
 	if report.status == 1 {

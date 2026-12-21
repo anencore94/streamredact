@@ -109,3 +109,17 @@ log.Printf("fields=%d replacements=%d", report.Fields, report.Replacements)
 Omit When to avoid object buffering. The condition requires exactly one string sibling. Invalid selectors and policies containing code or rename indexes fail. The serialized options must fit 64 KiB. The WASM engine returns ErrUnavailable for this method. No backend switch occurs.
 
 A call leases one worker. Keep callbacks independent of that pool. Supply trusted blocking readers and writers that respect Go buffer lifetimes. The adapter checks cancellation between I/O calls and cannot interrupt a blocked callback. Flush the destination after success and discard partial files on error. For zero bytes on denial use the separate whole-request inspection before dispatch. Run the JSONStream tests with the native build tag and race detector.
+
+## Mask decoded text
+
+With a matching native archive from the checkout,
+`masked, count, err := engine.MaskText(ctx, text)` replaces matching
+spans with `[REDACTED]` and returns the number of replacement groups.
+Unchanged text returns zero. Invalid UTF-8, oversized input or output
+(over 16 MiB), unsupported code policies and cancellation return an error
+without partial text. WASM returns `ErrUnavailable`.
+
+This is a transformation on one plain string. Inspect embedded documents
+separately and recheck the final text against your policy before release.
+See the [Bifrost result guard](go-wasm.md#bifrost-mcp-text-results) for
+an example with both checks.

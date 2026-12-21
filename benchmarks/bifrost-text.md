@@ -1,0 +1,54 @@
+# Bifrost MCP text masking
+
+[Go benchmark](../bindings/go/bifrost/mcp_test.go) · [All samples](bifrost-text.csv) · [Parity tests](../bindings/go/json_stream_cgo_test.go)
+
+A Bifrost caller already has decoded UTF-8. On a hit, the previous post-hook
+quoted the entire string, transformed the JSON root and decoded it again.
+A Go CPU profile of the 1 MiB dense case attributed 7.17% of samples to
+`json.Marshal` and 9.42% to `json.Unmarshal` (cumulative). The Go profile
+also includes runtime work and does not break down the Rust frames.
+The candidate borrows the field in Rust, writes replacements directly
+to a bounded Go string builder and checks the result before release.
+
+## Local observations
+
+Apple M2, darwin/arm64, Go 1.27.4, native release archive. Median of three
+15-operation means in microseconds. The previous hook is `84812cd`.
+The Go regexp column uses the candidate run. Each case measures one
+decoded field with ASCII input, case-insensitive `DEMO-[0-9]{6}`, literal
+`[REDACTED]` and a residual check. Both implementations compare the entire
+output to an expected string with a near miss left intact on every iteration.
+The native path also checks UTF-8 and embedded JSON. Neither measures
+the full SDK, server, network or handler dispatch.
+
+| Field | Hits per block | Go regexp | Previous | Direct |
+|---|---:|---:|---:|---:|
+| 256 B | 0 | 6.683 | 0.706 | 0.858 |
+| 256 B | 1 | 7.642 | 6.456 | 3.675 |
+| 256 B | 16 | 7.972 | 7.575 | 4.600 |
+| 1 MiB | 0 | 17342.914 | 58.719 | 56.967 |
+| 1 MiB | 1 | 36015.506 | 2411.661 | 304.067 |
+| 1 MiB | 16 | 41211.389 | 3197.178 | 384.172 |
+
+A block is 256 B for the small case and 1 KiB for the larger case.
+The dense 1 MiB case fell from 4,534,123 to 1,049,620 Go-allocated bytes
+per call (median). These figures exclude Rust allocations and peak RSS.
+The small clean case got slower in this short run. The clean branch
+still skips replacement. Sub-microsecond timings are sensitive to noise.
+
+## Reproduction
+
+For the baseline, use the candidate's `mcp_test.go` with the prior checkout.
+Rebuild the matching native archive in each checkout. Run from the root.
+
+```sh
+./scripts/build-go-native.sh
+cd bindings/go/bifrost
+export STREAMREDACT_TEST_BACKEND=native
+go test -tags streamredact_native -mod=readonly -run '^$' \
+  -bench '^BenchmarkMCPText$' -benchtime=15x -count=3 -benchmem .
+go test -tags streamredact_native -mod=readonly -run '^$' \
+  -bench '^BenchmarkMCPText$/^native$/^1048576$/^16$' -benchtime=2s \
+  -cpuprofile=cpu.prof -o text.test .
+go tool pprof -top -cum text.test cpu.prof
+```
