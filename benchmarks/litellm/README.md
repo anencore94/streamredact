@@ -675,3 +675,37 @@ wheel was 1.000. Throughput rose in 30 cases and fell by over 5% in five.
 Against orjson there were 27 wins and 11 losses above 5%. The gain is
 specific to these nested options. The smaller orjson controls still had
 lower median latency on both thread counts.
+
+## Repeated escaped records
+
+The `dense-miss` fixture repeats a near miss with a Unicode escape and
+a delimiter. The first escape may start a repeated unit with plain text.
+The decoder checks the escape, the intervening bytes and at least two
+identical blocks before copying the decoded unit. It resumes parsing at
+the first unconsumed byte. The [client tests](../../integration/optional/test_litellm_clients.py)
+check a protected value and invalid syntax after over 1 MiB of clean records.
+
+Using the [decimal comparison](#decimal-tool-arguments) setup, profiling
+100 one-worker 1 MiB calls attributed 56 ms to the typed decoder before
+and 11 ms after. Here are p50 / p99 times in microseconds.
+
+| Input | Workers | [Before 9501a16](records-before.csv) | [After](records-after.csv) | [orjson control](records-orjson.csv) |
+| --- | ---: | ---: | ---: | ---: |
+| 256 B | 1 | 10.17 / 10.88 | 10.29 / 10.54 | 10.13 / 10.54 |
+| 256 B | 4 | 10.56 / 16.67 | 10.21 / 16.46 | 10.21 / 16.08 |
+| 1 MiB | 1 | 625 / 714 | 187 / 219 | 366 / 462 |
+| 1 MiB | 4 | 842 / 962 | 381 / 525 | 1,333 / 1,430 |
+
+Across all 60 workloads throughput rose in 38 versus the previous wheel
+and 39 versus orjson. Four cases lost over 5% versus the previous wheel.
+The largest loss was 29% on four-worker clean 1 MiB input, which never
+enters the new escape handler. All 36,000 decisions matched expectations
+with zero denied executions. Gains on repeated records do not establish
+the same performance on irregular log data.
+
+An additional 36,000 calls in reverse order
+([orjson](records-reverse-orjson.csv), [candidate](records-reverse-after.csv),
+[previous](records-reverse-before.csv)) showed 29 throughput wins versus
+the previous wheel and 31 versus orjson. Four-worker clean throughput was
+within 1% of the previous wheel. The 1 MiB near miss still improved from
+626 to 187 µs at one worker and 842 to 428 µs at four (p50).

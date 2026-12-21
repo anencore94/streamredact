@@ -30,8 +30,11 @@ fn escape_run<'a>(input: &'a str, buf: &mut String) -> Option<&'a str> {
         (short_escape(*input.as_bytes().get(1)?)?, 2)
     };
     let bytes = input.as_bytes();
-    if bytes.len() < ESCAPE_BLOCK || bytes[..width] != bytes[width..2 * width] {
+    if bytes.len() < ESCAPE_BLOCK {
         return None;
+    }
+    if bytes[..width] != bytes[width..2 * width] {
+        return mixed_run(input, buf, ch, width);
     }
     if bytes[width..ESCAPE_BLOCK] != bytes[..ESCAPE_BLOCK - width] {
         return None;
@@ -43,6 +46,33 @@ fn escape_run<'a>(input: &'a str, buf: &mut String) -> Option<&'a str> {
     let unit = ch.encode_utf8(&mut [0; 4]).repeat(ESCAPE_BLOCK / width);
     for _ in 0..end / ESCAPE_BLOCK {
         buf.push_str(&unit);
+    }
+    Some(&input[end..])
+}
+
+// Some tool arguments contain repeated delimited values or log records.
+// Prove one whole unit (escape and plain suffix) before copying any runs.
+// Equality at the byte level then preserves both JSON and UTF-8 boundaries.
+fn mixed_run<'a>(input: &'a str, buf: &mut String, ch: char, width: usize) -> Option<&'a str> {
+    let bytes = input.as_bytes();
+    let gap = memchr2(b'"', b'\\', &bytes[width..ESCAPE_BLOCK])?;
+    let stride = width + gap;
+    if gap == 0 || bytes[stride] != b'\\' || bytes[width..stride].iter().any(|&b| b < 0x20) {
+        return None;
+    }
+    let copies = ESCAPE_BLOCK.div_ceil(stride);
+    let block = stride * copies;
+    let first = bytes.get(..block)?;
+    if first[stride..] != first[..block - stride] || !bytes[block..].starts_with(first) {
+        return None;
+    }
+    let mut end = block * 2;
+    while bytes[end..].starts_with(first) {
+        end += block;
+    }
+    let chunk = format!("{ch}{}", &input[width..stride]).repeat(copies);
+    for _ in 0..end / block {
+        buf.push_str(&chunk);
     }
     Some(&input[end..])
 }
@@ -474,6 +504,62 @@ mod tests {
                     assert!(fields(&bad).is_none());
                     assert!(super::scalar_object(&bad).is_none());
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn mixed_runs_validate_plain_bytes_and_resume_at_exact_boundaries() {
+        for (escaped, expected) in [
+            (r"\n", "\n"),
+            (r"\u0058", "X"),
+            (r"\uD83D\uDE00", "😀"),
+            (r#"\""#, "\""),
+        ] {
+            for gap in [
+                " ",
+                "name=hello;",
+                "한字🙂",
+                &"s".repeat(94),
+                &"k".repeat(140),
+            ] {
+                let unit = format!("{escaped}{gap}");
+                let decoded = format!("{expected}{gap}");
+                for count in [3, 17, 191, 513, 2048] {
+                    let raw = unit.repeat(count);
+                    let object = format!(r#"{{"x":"{raw}\u0041{raw}"}}"#);
+                    let run = decoded.repeat(count);
+                    assert_eq!(fields(&object).unwrap()[1], format!("{run}A{run}"));
+                    for invalid in ["\x00", "\x1f", "\"", r"\uD800", r"\q"] {
+                        let bad = format!(r#"{{"x":"{raw}{invalid}{raw}"}}"#);
+                        assert!(fields(&bad).is_none());
+                    }
+                }
+            }
+        }
+        for invalid in ["\x00", "\x1f", "\""] {
+            let raw = format!(r"\nword{invalid}").repeat(1024);
+            assert!(fields(&format!(r#"{{"x":"{raw}"}}"#)).is_none());
+        }
+    }
+
+    #[test]
+    fn every_mixed_stride_checks_the_first_different_record() {
+        for gap in 1..=super::ESCAPE_BLOCK {
+            let plain = "x".repeat(gap);
+            let raw = format!(r"\u0041{plain}");
+            let decoded = format!("A{plain}");
+            let block = super::ESCAPE_BLOCK.div_ceil(raw.len());
+            for n in [2 * block - 1, 2 * block, 2 * block + 1, 5 * block] {
+                let prefix = raw.repeat(n);
+                let suffix = raw.repeat(80);
+                let text = format!(r#"{{"note":"{prefix}\u0042{plain}{suffix}"}}"#);
+                assert_eq!(
+                    fields(&text).unwrap()[1],
+                    format!("{}B{plain}{}", decoded.repeat(n), decoded.repeat(80))
+                );
+                let bad = format!(r#"{{"note":"{prefix}\u0041{plain}\q{suffix}"}}"#);
+                assert!(super::scalar_object(&bad).is_none());
             }
         }
     }

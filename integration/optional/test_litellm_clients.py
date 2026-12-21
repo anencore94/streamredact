@@ -119,6 +119,16 @@ class MCPDiscovery(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(_tool_scalar_object(raw))
             with self.assertRaisesRegex(PermissionError, "^Tool request denied$"):
                 await dispatch(raw)
+        repeated = r"DEMO-12345\u0058 " * 65536
+        raw = '{"note":"' + repeated + '"}'
+        await dispatch(raw)
+        self.assertEqual(calls[-1], json.loads(raw))
+        self.assertEqual(len(calls), before + 1)
+        before = len(calls)
+        for suffix in (r"DEMO-12345\u0036", r"\ud800", r"\q", "\x1f"):
+            with self.assertRaisesRegex(PermissionError, "^Tool request denied$"):
+                await dispatch('{"note":"' + repeated + suffix + '"}')
+        self.assertEqual(len(calls), before)
         for prefix in ("x" * (1 << 20), " " * (1 << 20)):
             with self.assertRaisesRegex(PermissionError, "^Tool request denied$"):
                 await dispatch('{"k":"' + prefix + r'DEMO-12345\u0036"}')
@@ -417,7 +427,18 @@ class Clients(unittest.TestCase):
                     catalog = await tools.load_mcp_tools(session)
                     self.assertEqual([item["function"]["name"] for item in catalog], ["lookup"])
                     before = self.provider.snapshot(), list(posts)
+                    records = r"DEMO-12345\u0058 " * 65536
+                    prefix = '{"path":"' + records
+                    # A clean 1 MiB prefix cannot authorize its suffix. Check
+                    # nested scopes and numeric policy after decoding as well.
+                    numeric = LiteLLMTools([r"1234\.5"])
+                    with self.assertRaisesRegex(PermissionError, "^Tool request denied$"):
+                        await numeric.call_openai_tool(session, call(prefix + '","config":{"n":1.2345e3}}'))
                     for raw in (
+                        prefix + r'DEMO-12345\u0036"}',
+                        prefix + r'\q"}',
+                        prefix + r'","config":{"id":"DEMO-12345\u0036"}}',
+                        prefix + r'","config":{"v":1.5,"\u0076":2}}',
                         '{"path":"' + r'\n' * (1 << 19) + r'DEMO-12345\u0036"}',
                         '{"path":"' + r'\u0078' * 4096 + r'DEMO-12345\u0036"}',
                         '{"path":"' + r'\ud83d\ude03' * 4096 + r'\ud800"}',
