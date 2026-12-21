@@ -159,11 +159,7 @@ impl Scanner {
     /// None requests full decoding. A recognized call returns zero or one rule.
     fn _tool_rules(&self, py: Python<'_>, name: &str, text: &str) -> Option<Vec<usize>> {
         py.detach(|| {
-            let first = |field: &str| {
-                let mut scan = self.0.scan();
-                scan.push(field.as_bytes());
-                scan.finish().map(|hit| hit.rule)
-            };
+            let first = |field: &str| self.0.first_match(field.as_bytes()).map(|hit| hit.rule);
             if let Some(rule) = first(name) {
                 return Some(vec![rule]);
             }

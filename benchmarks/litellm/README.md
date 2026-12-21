@@ -90,6 +90,21 @@ Small differences may reflect run noise. See [individual timings](native-tool.cs
 | 1048576 | allow | 402.71 | 306.00 |
 | 1048576 | block | 241.54 | 166.21 |
 
+## Borrowed argument windows
+
+The same callback benchmark above compares the copying tool scanner in
+`9069264` with `Policy::first_match` on borrowed windows. The baseline
+includes an independent request masking change, unused in these block
+policy cases. The candidate is based on `fefafbd`. Both wheels use
+the same flat argument parser. [Six cases](borrowed-tool.csv) report
+medians and nearest-rank p95 and p99 from 128 calls per case on Apple M2.
+
+For 1 MiB arguments, allow median went from 297.75 to 263.79 µs and
+block from 166.13 to 149.31 µs. The 32-byte medians increased by less
+than 0.5 µs, and 64 KiB allow p99 went from 35.71 to 62.75 µs in this
+single run. [Regression tests](../../integration/test_agent.py) check
+escaped and literal hits near window boundaries and rule precedence.
+
 ## Named request masking
 
 [Before](named-before.csv) · [After](named-after.csv) · [Workload](named_mask.py)

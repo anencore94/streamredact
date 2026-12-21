@@ -202,6 +202,17 @@ class AgentPolicyTests(unittest.TestCase):
 # The paired benchmark runs AgentPolicyTests on both wheels. This private
 # native entry point exists only on the candidate wheel.
 class NativeToolVerdictTests(unittest.TestCase):
+    def test_borrowed_argument_crosses_windows(self):
+        scanner = Scanner([r"\bDEMO-[0-9]{6}\b", r"\bALTERNATE\b"])
+        for width in (16384, 32768, 1048576):
+            for before in (width - 12, width - 4, width):
+                for suffix, expected in ((r"DEMO-12345\u0036", [0]),
+                                         ("DEMO-1234567", []), ("DEMO-123456", [0])):
+                    with self.subTest(before=before, suffix=suffix):
+                        args = '{"x":"' + "x" * (before - 7) + " " + suffix + '"}'
+                        self.assertEqual(scanner._tool_rules("read", args), expected)
+                        self.assertEqual(scanner._tool_rules("ALTERNATE", args), [1])
+
     def test_native_tool_verdict_keeps_field_order_and_boundaries(self):
         scanner = Scanner([r"\bDEMO-[0-9]{6}\b"], [("account", "transfer", 4)])
         for name in ("read_file", "account transfer"):
