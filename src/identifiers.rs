@@ -24,7 +24,7 @@ fn word(byte: u8) -> bool {
 impl Identifiers {
     // Accept a deliberately narrow grammar. Every other expression keeps
     // the general regex engine, including embedded flags and mixed layouts.
-    pub(crate) fn compile(sources: &[String]) -> Option<Self> {
+    pub(crate) fn compile(sources: &[&str]) -> Option<Self> {
         let mut layout = None;
         let mut names = HashMap::new();
         for (rule, pattern) in sources.iter().enumerate() {

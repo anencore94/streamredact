@@ -212,6 +212,18 @@ impl Policy {
             }
             mask |= 1 << index;
         }
+        // Exact ID layouts need the usual syntax, width and probe analysis,
+        // but never execute a per-rule regex. Avoid retaining those engines
+        // during construction, especially for the 128-rule case.
+        let ids = if combine
+            && mask == 0
+            && proximity.is_empty()
+            && patterns.iter().all(|p| p.len() <= MAX_PATTERN_BYTES)
+        {
+            identifiers::Identifiers::compile(patterns)
+        } else {
+            None
+        };
         let mut rules = Vec::new();
         let mut overlap = 1;
         let mut shortest = usize::MAX;
@@ -251,15 +263,18 @@ impl Policy {
                     "empty matches and assertions other than ASCII word boundaries are unsupported",
                 ));
             }
-            let rule = RegexBuilder::new(&pattern)
-                .unicode(false)
-                .case_insensitive(true)
-                .size_limit(256 * 1024)
-                .build()
-                .map_err(|_| PolicyError("regex compilation exceeded limits or failed"))?;
+            if ids.is_none() {
+                let rule = RegexBuilder::new(&pattern)
+                    .unicode(false)
+                    .case_insensitive(true)
+                    .size_limit(256 * 1024)
+                    .build()
+                    .map_err(|_| PolicyError("regex compilation exceeded limits or failed"))?;
+                rules.push(rule);
+            }
             if combine {
                 let next = redact::Probe::from_hir(&hir);
-                if rules.is_empty() {
+                if sources.is_empty() {
                     probe = next;
                 } else {
                     probe = probe.and_then(|p| p.merge(next?));
@@ -270,7 +285,6 @@ impl Policy {
             if combine && mask == 0 && width <= redact::MAX_COLUMN_WIDTH {
                 shapes.push(hir);
             }
-            rules.push(rule);
             sources.push(pattern);
         }
         let fixed = if mask == 0 {
@@ -278,7 +292,7 @@ impl Policy {
         } else {
             None
         };
-        let columns = if fixed.is_none() && shortest == overlap && shapes.len() == rules.len() {
+        let columns = if fixed.is_none() && shortest == overlap && shapes.len() == sources.len() {
             redact::Columns::compile(&shapes, overlap)
         } else {
             None
@@ -299,25 +313,23 @@ impl Policy {
                 mask,
             })
         });
-        if combine && mask == 0 {
-            if let Some(ids) = identifiers::Identifiers::compile(&sources) {
-                return Ok(Self {
-                    matcher: Matcher::Identifiers(ids),
-                    candidates: None,
-                    checked,
-                    overlap,
-                    probe,
-                    long_probe,
-                    #[cfg(all(
-                        target_arch = "aarch64",
-                        target_feature = "neon",
-                        target_endian = "little"
-                    ))]
-                    block,
-                    fixed,
-                    columns,
-                });
-            }
+        if let Some(ids) = ids {
+            return Ok(Self {
+                matcher: Matcher::Identifiers(ids),
+                candidates: None,
+                checked,
+                overlap,
+                probe,
+                long_probe,
+                #[cfg(all(
+                    target_arch = "aarch64",
+                    target_feature = "neon",
+                    target_endian = "little"
+                ))]
+                block,
+                fixed,
+                columns,
+            });
         }
         let combined = if combine && rules.len() > 1 {
             MultiRegex::builder()
