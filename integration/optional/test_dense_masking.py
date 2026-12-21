@@ -13,6 +13,16 @@ MARKER = "[REDACTED:pattern/0]"
 
 
 class DenseMasking(unittest.TestCase):
+    def test_borrowed_gateway_text_matches_the_byte_api(self):
+        rules = NamedRules({"dlp_patterns": [PATTERN, "REF-[0-9]{4}", "한글"]})
+        for text in ("", "clean", "🙂 " + VALUE, "x" * (1 << 20) + VALUE, "한글 REF-1234",
+                     "a\ud800 " + VALUE, "\udfff", "REF-1234 " * 4096, "a\x00" + VALUE):
+            data = text.encode("utf-8", errors="surrogatepass")
+            self.assertEqual(rules.first_text(text), rules.first(data))
+            self.assertEqual(rules.mask_for_gateway(text), (rules.mask(text)[0], None))
+        with self.assertRaises(ValueError):
+            rules.scanner._mask_gateway(VALUE, [])
+
     def test_named_masks_match_restart_semantics(self):
         rng = random.Random(20261221)
         settings = {"dlp_patterns": ["ab", "abc", r"\bc", r"4[0-9]{15}", PATTERN],
@@ -74,6 +84,7 @@ class DenseMasking(unittest.TestCase):
             self.assertEqual(rules.mask(reference), ("[REDACTED:code/source.py]", ["code/source.py"]))
             rules = NamedRules({**settings, "dlp_patterns": [reference]})
             self.assertEqual(rules.mask_for_gateway(reference), (None, "code/source.py"))
+            self.assertEqual(rules.first_text(reference), rules.first(reference.encode()))
             self.assertEqual(rules.mask(reference), (MARKER, ["pattern/0", "code/source.py"]))
 
 

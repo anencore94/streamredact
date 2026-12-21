@@ -172,7 +172,7 @@ class StreamRedactGuardrail(CustomGuardrail):
                     self._deny(input_type, blocked)
                 out.append(masked)
                 continue
-            hit = self.rules.first(text.encode("utf-8", errors="surrogatepass"))
+            hit = self.rules.first_text(text)
             if hit is not None:
                 self._deny(input_type, hit[0])
             out.append(text)

@@ -136,30 +136,24 @@ impl Scanner {
         data: &Bound<'_, PyBytes>,
         markers: Vec<Bound<'_, PyBytes>>,
     ) -> PyResult<Option<(Vec<u8>, Vec<u8>)>> {
-        let input = data.as_bytes();
-        let markers: Vec<_> = markers.iter().map(|m| m.as_bytes()).collect();
-        py.detach(|| {
-            let mut cursor = 0;
-            let mut out = Vec::new();
-            let mut ids = Vec::new();
-            while cursor < input.len() {
-                let Some(hit) = self.0.first_match(&input[cursor..]) else {
-                    break;
-                };
-                let marker = markers
-                    .get(hit.rule)
-                    .ok_or_else(|| PyValueError::new_err("missing rule marker"))?;
-                out.extend_from_slice(&input[cursor..cursor + hit.start]);
-                out.extend_from_slice(marker);
-                // Policy compilation caps the number of rules at 128.
-                ids.push(hit.rule as u8);
-                cursor += hit.end;
-            }
-            if ids.is_empty() {
-                return Ok(None);
-            }
-            out.extend_from_slice(&input[cursor..]);
-            Ok(Some((out, ids)))
+        self.mask_named::<true>(py, data.as_bytes(), markers)
+    }
+
+    /// Borrow Python UTF-8 and skip the audit list for the LiteLLM request path.
+    fn _mask_gateway(
+        &self,
+        py: Python<'_>,
+        text: &str,
+        markers: Vec<Bound<'_, PyBytes>>,
+    ) -> PyResult<Option<Vec<u8>>> {
+        Ok(self
+            .mask_named::<false>(py, text.as_bytes(), markers)?
+            .map(|(output, _)| output))
+    }
+
+    fn _first_text(&self, py: Python<'_>, text: &str) -> Option<HitTuple> {
+        inspect_field(py, text.len(), || {
+            self.0.first_match(text.as_bytes()).map(hit_tuple)
         })
     }
 
@@ -225,6 +219,42 @@ impl Scanner {
             return inspect_field(py, raw.len(), run);
         }
         inspect_chunks(py, ActiveScan::Rules(self.0.scan()), chunks)
+    }
+}
+
+impl Scanner {
+    fn mask_named<const REPORT: bool>(
+        &self,
+        py: Python<'_>,
+        input: &[u8],
+        markers: Vec<Bound<'_, PyBytes>>,
+    ) -> PyResult<Option<(Vec<u8>, Vec<u8>)>> {
+        let markers: Vec<_> = markers.iter().map(|m| m.as_bytes()).collect();
+        inspect_field(py, input.len(), || {
+            let mut cursor = 0;
+            let mut out = Vec::new();
+            let mut ids = Vec::new();
+            while cursor < input.len() {
+                let Some(hit) = self.0.first_match(&input[cursor..]) else {
+                    break;
+                };
+                let marker = markers
+                    .get(hit.rule)
+                    .ok_or_else(|| PyValueError::new_err("missing rule marker"))?;
+                out.extend_from_slice(&input[cursor..cursor + hit.start]);
+                out.extend_from_slice(marker);
+                // Policy compilation caps the number of rules at 128.
+                if REPORT {
+                    ids.push(hit.rule as u8);
+                }
+                cursor += hit.end;
+            }
+            if cursor == 0 {
+                return Ok(None);
+            }
+            out.extend_from_slice(&input[cursor..]);
+            Ok(Some((out, ids)))
+        })
     }
 }
 
