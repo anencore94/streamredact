@@ -1222,6 +1222,13 @@ fn optimized_markers_match_reference_across_batches_and_pushes() {
                 (r.finish(&mut out).unwrap(), out)
             };
             let expected = run(&reference, input.len());
+            for policy in [&fast, &reference] {
+                let mut out = Vec::new();
+                let count = policy
+                    .replace_field(input.as_bytes(), marker, &mut out)
+                    .unwrap();
+                assert_eq!((count, out), expected, "{patterns:?} borrowed");
+            }
             for size in [1, 3, 17, 256, 16383, 16384, input.len()] {
                 assert_eq!(run(&fast, size), expected, "{patterns:?} {size}");
             }
@@ -1231,4 +1238,34 @@ fn optimized_markers_match_reference_across_batches_and_pushes() {
     let mut stream = policy.replacer_shared(b"*");
     assert!(stream.push(b"DEMO-123456!", &mut &mut [][..]).is_err());
     assert!(stream.finish(&mut Vec::new()).is_err());
+}
+
+#[test]
+fn complete_marker_field_preserves_context_and_propagates_errors() {
+    for patterns in [
+        vec![r"\babc\b", r"abc[A-Z]{1,7}", "bcdef"],
+        vec!["abab", "baba", "abc", "abcdef"],
+        vec![r"abc.{1,3}ab", "def", r"AB[ab]{1,6}"],
+        vec![r"\bDEMO-[0-9]{6}\b"],
+    ] {
+        let p = std::sync::Arc::new(Policy::compile(&patterns, &[]).unwrap());
+        let mut empty = Vec::new();
+        assert_eq!(p.replace_field(b"", b"*", &mut empty).unwrap(), 0);
+        assert!(empty.is_empty());
+        for offset in [0, 1, 16378, 16383, 16384, 32767, 1048575] {
+            let mut data = vec![b'x'; offset];
+            data.extend_from_slice(b"abc abc abcdef abaBABa DEMO-123456 \xffdef");
+            let mut expected = Vec::new();
+            let mut stream = p.replacer_shared(b"<id>");
+            for chunk in data.chunks(1001) {
+                stream.push(chunk, &mut expected).unwrap();
+            }
+            let groups = stream.finish(&mut expected).unwrap();
+            let mut out = Vec::new();
+            let actual = p.replace_field(&data, b"<id>", &mut out).unwrap();
+            assert_eq!(actual, groups);
+            assert!(out == expected, "{patterns:?} at {offset}");
+            assert!(p.replace_field(&data, b"<id>", &mut &mut [][..]).is_err());
+        }
+    }
 }

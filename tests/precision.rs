@@ -35,6 +35,13 @@ fn checksum_keeps_later_overlapping_and_tied_matches() {
         data.push(b' ');
         let start = data.len();
         data.extend_from_slice(text.as_bytes());
+        let mut masked = Vec::new();
+        assert_eq!(
+            policy.replace_field(&data, b"[ID]", &mut masked).unwrap(),
+            1
+        );
+        assert_eq!(&masked[..start], &data[..start]);
+        assert_eq!(&masked[start..], b"[ID]");
         for chunk in [1, 13, 16384, data.len()] {
             assert_eq!(
                 scan(&policy, &data, chunk),

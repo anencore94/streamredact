@@ -47,14 +47,13 @@ class ToolPolicy:
                 return value
             # A leading marker is never a JSON array. Recheck the exact bytes
             # for residual matches without raising a JSON syntax exception.
-            if output.startswith(b"[REDACTED]"):
-                if (hit := self.policy.scanner.scan_chunks([output])) is not None:
+            if output.startswith("[REDACTED]"):
+                if (hit := self.policy.scanner._first_text(output)) is not None:
                     _record_hit("rule", hit)
                     raise ValueError("restricted field")
-                return output.decode()
-            masked = output.decode()
-            self.check(masked)
-            return masked
+            else:
+                self.check(output)
+            return output
         if isinstance(value, list):
             return [self._mask(v, depth + 1) for v in value]
         if isinstance(value, dict):

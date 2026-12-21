@@ -89,7 +89,17 @@ class InterceptorTests(unittest.TestCase):
                 self.assertEqual(scanner.scan_chunks([raw]), hit)
                 stream = scanner.redactor(replacement=b"[REDACTED]")
                 expected = b"".join(stream.push(chunk) for chunk in parts) + stream.finish()
-                self.assertEqual(scanner._mask_tool(raw.decode()), expected if hit else None)
+                self.assertEqual(scanner._mask_tool(raw.decode()), expected.decode() if hit else None)
+
+    def test_mask_decodes_strictly_before_release(self):
+        text = "DEMO-123456\x00🙂한"
+        scanner = self.service.tools.policy.scanner
+        self.assertEqual(scanner._mask_tool(text), "[REDACTED]\x00🙂한")
+        self.service = Interceptors([r"\xF0"])
+        with self.assertRaises(UnicodeDecodeError):
+            self.service.tools.policy.scanner._mask_tool(text)
+        with self.assertRaisesRegex(PermissionError, "^Tool result denied$"):
+            self.invoke("response", {"content": [{"type": "text", "text": text}]})
 
     def test_atomic_result(self):
         raw = {"content": [{"type": "text", "text": "한글 DEMO-123456"}],
