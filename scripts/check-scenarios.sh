@@ -23,6 +23,7 @@ PIP_CONFIG_FILE=/dev/null "$python" -I -m pip --isolated --require-virtualenv in
 STREAMREDACT_TEST_NATIVE_HOOK=1 "$root/scripts/check-installed-scenarios.sh" "$python"
 "$root/scripts/check-python-first-run.sh" "$python"
 "$python" -I "$root/integration/optional/test_json_stream.py" -v
+"$python" -I "$root/integration/optional/test_interceptors.py" -v
 "$python" -I "$root/integration/optional/test_dense_masking.py" -v
 "$python" -E -s "$root/integration/optional/test_native_hook.py" -v
 "$python" -I "$root/integration/optional/test_substrate.py" -v
@@ -34,6 +35,10 @@ if [ "${STREAMREDACT_TEST_MEDIA:-0}" = 1 ]; then
     sh "$root/scripts/check-media.sh" "$python"
 fi
 if [ "${STREAMREDACT_TEST_CONTEXTFORGE:-0}" = 1 ]; then
-    "$python" -I -m pip install 'cpex==0.1.4'
-    "$python" -I "$root/integration/optional/test_contextforge.py" -v
+    # LiteLLM 1.113.0 and CPEX 0.1.4 have incompatible rich constraints.
+    "$python" -I -m venv "$stage/cpex"
+    forge="$stage/cpex/bin/python"
+    "$forge" -I -m pip install --config-settings=maturin.build-args=--locked "$root/bindings/python[contextforge]"
+    "$forge" -I -m pip check
+    "$forge" -I "$root/integration/optional/test_contextforge.py" -v
 fi

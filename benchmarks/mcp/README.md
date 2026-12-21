@@ -106,3 +106,21 @@ were 0.164, 0.482 and 0.652 ms. These include fast local denials, use small
 synthetic payloads and exclude session setup. The front end uses an in-process
 HTTP recorder. The upstream uses real TCP. The standalone SDK and ContextForge
 smoke tests measure correctness separately.
+
+## Decoded hook comparison
+
+[0.3.0](hooks-0.3.0.csv) · [checkout](hooks-checkout.csv) · [script](hooks.py)
+
+Run `python -I benchmarks/mcp/hooks.py` with CPEX 0.1.4 in separate
+environments for the Apple Silicon 0.3.0 wheel and a release build of
+the checkout. Apple M2, Python 3.12, one decoded text block. Each case
+warms five calls then times 100. CPU microseconds include correctness
+assertions. Wall time measures the call and result extraction only. CPython
+re.sub is a field-only reference that omits the plugin contract and residual
+validation. The fixture holds the pattern and expected output constant.
+
+At 1 MiB with no matches, median hook time fell from 314.67 to 56.71 µs
+by avoiding an unnecessary transformed string. With 32 matches per KiB,
+the hook took 2412.96 µs and the CPython reference took 2350.92 µs.
+One run does not establish a ranking. Some small-input tail latencies
+increased. The fixture does not measure network latency or peak memory.
