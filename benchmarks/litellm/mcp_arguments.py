@@ -178,7 +178,11 @@ if __name__ == "__main__":
                         help="select a Responses call directly or after a full SDK model_dump")
     parser.add_argument("--messages", choices=("snapshot", "json", "orjson", "stream"),
                         help="compare private copies of decoded tool inputs or replay streamed Messages events")
+    parser.add_argument("--samples", type=int, default=SAMPLES)
     args = parser.parse_args()
+    if args.samples < 4 or args.samples % 4:
+        parser.error("--samples must be a positive multiple of four")
+    SAMPLES = args.samples
     if args.messages and (args.responses or args.decoder != "installed"):
         parser.error("--messages takes a decoded input and cannot use --responses or --decoder")
     cases = ("clean", "late", "escapes", "newlines", "dense", "nested", "integer", "unicode", "early")

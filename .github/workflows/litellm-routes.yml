@@ -91,6 +91,15 @@ jobs:
           python -I examples/mcp/litellm_tools.py
           python -I integration/optional/test_litellm_clients.py -v
           python -I benchmarks/litellm/text_fields.py > dist/litellm-routes/text-fields.csv
+      - name: Compare MCP dispatch on synthetic Chat, Responses and Messages calls
+        if: matrix.package == 'checkout' && matrix.route == 'python'
+        shell: bash
+        run: |
+          python -E -s benchmarks/litellm/test_mcp_matrix.py -v
+          args=()
+          if [[ "$PROFILE" == smoke ]]; then args=(--smoke); fi
+          python -I benchmarks/litellm/mcp_matrix.py --run dist/litellm-routes/mcp "${args[@]}" >> "$GITHUB_STEP_SUMMARY"
+          python -m pip freeze > dist/litellm-routes/mcp/environment.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: litellm-${{ matrix.package }}-${{ matrix.route }}-${{ env.PROFILE }}

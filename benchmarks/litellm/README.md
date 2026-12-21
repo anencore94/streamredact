@@ -580,3 +580,40 @@ had higher median latency (2,243 to 2,337 µs) even as throughput rose.
 The [SDK tests](../../integration/optional/test_litellm_clients.py)
 also cover truncation, duplicate keys, wrong block indices and mismatched
 terminal snapshots with both synchronous and asynchronous streams.
+
+## Compare MCP dispatch
+
+Run the first command with Python alone to audit the checked-in results.
+For a new run, use the installed checkout with the SDKs and LiteLLM versions
+from [the route workflow](../../.github/workflows/litellm-routes.yml).
+Choose an output directory that does not exist yet.
+
+```bash
+python -I benchmarks/litellm/mcp_matrix.py
+python -I benchmarks/litellm/mcp_matrix.py --run dist/mcp-smoke --smoke
+python -I benchmarks/litellm/mcp_matrix.py --run dist/mcp-full
+```
+
+The checkout Python job runs 492 rows in eight fresh processes, including
+72 streamed Messages rows without a live baseline. The archived report
+also compares these with the previous wheel. Each row has 16 timed calls
+in smoke mode or 200 in full mode after warmup. The synthetic sink checks
+the exact allowed arguments and receives no denied calls. Use the separate
+HTTP tests above for provider byte counts. Smoke p99 is the maximum of
+16 observations. Timing differences never fail CI.
+
+The report counts throughput wins and shows the median of per-case
+candidate/baseline calls per second. A throughput drop and a p99 increase
+can occur in different rows. Look up the individual CSVs for p50, p95,
+p99, thread CPU time and process high-water RSS. Each comparison holds
+the policy fixed and changes one operation.
+
+- Chat compares the installed decoder with orjson on valid unique keys.
+  The orjson substitution does not enforce duplicate rejection.
+- Responses compares direct selection with dumping the entire SDK object.
+- Messages compares the private copy with JSON and orjson round trips.
+- Stream replays recorded event shapes, excluding SDK parsing and transport.
+
+These are within-route comparisons. The archived Chat result has only
+30 throughput wins in 60 cases versus orjson, with 19 losses above 5%.
+See [the input breakdown](#early-denial-of-escaped-mcp-arguments).
