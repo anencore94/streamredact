@@ -1,6 +1,6 @@
 """Explicit LiteLLM MCP client helpers for a trusted, already opened SDK session."""
 
-from streamredact_native.streamredact_native import _tool_string_object
+from streamredact_native.streamredact_native import _tool_scalar_object
 
 from .agent import _load_json
 from .interceptors import ToolPolicy
@@ -60,7 +60,7 @@ class LiteLLMTools:
             # Validate before conversion and send the inspected private object.
             if self.tools.policy.scanner._first_text(raw) is not None:
                 raise ValueError
-            arguments = _tool_string_object(raw) if raw.isascii() else None
+            arguments = _tool_scalar_object(raw) if raw.isascii() else None
             if arguments is None:
                 arguments = _load_json(raw)
             if not isinstance(arguments, dict):

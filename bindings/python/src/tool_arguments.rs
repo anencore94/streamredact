@@ -121,6 +121,46 @@ const MAX_DEPTH: usize = 32;
 const MAX_NODES: usize = 256;
 const MAX_KEYS: usize = 16;
 
+fn integer(s: &str) -> Option<(&str, &str)> {
+    let digits = s.strip_prefix('-').unwrap_or(s);
+    let count = digits
+        .bytes()
+        .take(19)
+        .take_while(u8::is_ascii_digit)
+        .count();
+    if !(1..=18).contains(&count) || (count > 1 && digits.starts_with('0')) {
+        return None;
+    }
+    let (token, tail) = s.split_at(s.len() - digits.len() + count);
+    let field = if token == "-0" { "0" } else { token };
+    Some((field, tail))
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) enum Scalar<'a> {
+    Text(Cow<'a, str>),
+    Int(i64),
+    Bool(bool),
+    Null,
+}
+
+fn scalar(s: &str) -> Option<(Scalar<'_>, &str)> {
+    match s.as_bytes().first()? {
+        b'"' => {
+            let (text, rest) = string(s)?;
+            Some((Scalar::Text(text), rest))
+        }
+        b'-' | b'0'..=b'9' => {
+            let (token, rest) = integer(s)?;
+            Some((Scalar::Int(token.parse().ok()?), rest))
+        }
+        b't' => Some((Scalar::Bool(true), s.strip_prefix("true")?)),
+        b'f' => Some((Scalar::Bool(false), s.strip_prefix("false")?)),
+        b'n' => Some((Scalar::Null, s.strip_prefix("null")?)),
+        _ => None,
+    }
+}
+
 struct Document<'a> {
     fields: Vec<Cow<'a, str>>,
     nodes: usize,
@@ -139,7 +179,9 @@ impl<'a> Document<'a> {
                 self.fields.push(text);
                 Some(tail)
             }
-            b'{' => self.object::<false>(whitespace(&s[1..]), depth),
+            b'{' => self.object(whitespace(&s[1..]), |doc, value| {
+                doc.value(value, depth + 1)
+            }),
             b'[' => {
                 let mut tail = whitespace(&s[1..]);
                 if let Some(rest) = tail.strip_prefix(']') {
@@ -156,17 +198,7 @@ impl<'a> Document<'a> {
             // Integer text is already canonical except for -0. Limit digits
             // so large integers and floats retain Python's conversion rules.
             b'-' | b'0'..=b'9' => {
-                let digits = s.strip_prefix('-').unwrap_or(s);
-                let count = digits
-                    .bytes()
-                    .take(19)
-                    .take_while(u8::is_ascii_digit)
-                    .count();
-                if !(1..=18).contains(&count) || (count > 1 && digits.starts_with('0')) {
-                    return None;
-                }
-                let (token, tail) = s.split_at(s.len() - digits.len() + count);
-                let field = if token == "-0" { "0" } else { token };
+                let (field, tail) = integer(s)?;
                 self.fields.push(Cow::Borrowed(field));
                 Some(tail)
             }
@@ -178,10 +210,10 @@ impl<'a> Document<'a> {
         }
     }
 
-    fn object<const STRINGS_ONLY: bool>(
+    fn object(
         &mut self,
         mut tail: &'a str,
-        depth: usize,
+        mut read_value: impl FnMut(&mut Self, &'a str) -> Option<&'a str>,
     ) -> Option<&'a str> {
         if let Some(rest) = tail.strip_prefix('}') {
             return Some(rest);
@@ -197,13 +229,7 @@ impl<'a> Document<'a> {
             keys[count] = self.fields.len();
             self.fields.push(key);
             let value = whitespace(rest).strip_prefix(':')?;
-            tail = if STRINGS_ONLY {
-                let (text, rest) = string(whitespace(value))?;
-                self.fields.push(text);
-                whitespace(rest)
-            } else {
-                whitespace(self.value(value, depth + 1)?)
-            };
+            tail = whitespace(read_value(self, value)?);
             if let Some(rest) = tail.strip_prefix('}') {
                 return Some(rest);
             }
@@ -213,22 +239,55 @@ impl<'a> Document<'a> {
     }
 }
 
-/// Exclusive to dispatch. Unlike the flattened scan view, these key/value
-/// pairs can reconstruct the original object without losing JSON types.
-pub(crate) fn string_object(input: &str) -> Option<Vec<Cow<'_, str>>> {
+/// The scan view drops nulls and booleans and converts numbers to text.
+/// For dispatch, keep typed values separate from the ordered list of keys.
+#[derive(Debug, PartialEq)]
+pub(crate) struct FlatObject<'a> {
+    pub keys: Vec<Cow<'a, str>>,
+    pub values: Vec<Scalar<'a>>,
+}
+
+pub(crate) fn scalar_object(input: &str) -> Option<FlatObject<'_>> {
     let input = whitespace(input).strip_prefix('{')?;
-    // Skip a potentially long first string when a final non-string value
-    // already guarantees that we need the general decoder.
+    // Skip decoding an earlier large string if the final value already
+    // requires Python. This is only a fallback hint. The full parser below
+    // still validates every token and trailing JSON whitespace.
     let last = input.trim_end().strip_suffix('}')?.trim_end();
-    if !last.is_empty() && !last.ends_with('"') {
+    if last.ends_with(['}', ']']) {
         return None;
+    }
+    if last.as_bytes().last().is_some_and(u8::is_ascii_digit) {
+        let n = last
+            .bytes()
+            .rev()
+            .take(19)
+            .take_while(u8::is_ascii_digit)
+            .count();
+        let before = &last[..last.len() - n];
+        if n > 18
+            || !before
+                .strip_suffix('-')
+                .unwrap_or(before)
+                .trim_end()
+                .ends_with(':')
+        {
+            return None;
+        }
     }
     let mut doc = Document {
         fields: Vec::new(),
         nodes: 0,
     };
-    let rest = doc.object::<true>(whitespace(input), 0)?;
-    whitespace(rest).is_empty().then_some(doc.fields)
+    let mut values = Vec::new();
+    let rest = doc.object(whitespace(input), |_, value| {
+        let (scalar, rest) = scalar(whitespace(value))?;
+        values.push(scalar);
+        Some(rest)
+    })?;
+    whitespace(rest).is_empty().then_some(FlatObject {
+        keys: doc.fields,
+        values,
+    })
 }
 
 pub(crate) fn fields(input: &str) -> Option<Vec<Cow<'_, str>>> {
@@ -290,11 +349,14 @@ mod tests {
                 let body = format!(r#"{{"a":"前{text}\u0041끝"}}"#);
                 let expected = format!("前{}A끝", decoded.repeat(count));
                 assert_eq!(fields(&body).unwrap()[1], expected);
-                assert_eq!(super::string_object(&body).unwrap()[1], expected);
+                assert_eq!(
+                    super::scalar_object(&body).unwrap().values[0],
+                    super::Scalar::Text(expected.into())
+                );
                 for invalid in [r"\q", r"\ud800", r"\uDC00", "\x1f", "\\한"] {
                     let bad = format!(r#"{{"a":"{text}{invalid}{text}"}}"#);
                     assert!(fields(&bad).is_none());
-                    assert!(super::string_object(&bad).is_none());
+                    assert!(super::scalar_object(&bad).is_none());
                 }
             }
         }
@@ -315,16 +377,47 @@ mod tests {
     }
 
     #[test]
-    fn dispatch_preserves_string_pairs_or_defers_the_whole_object() {
-        use super::string_object;
-        assert_eq!(string_object(" { } \n"), Some(vec![]));
+    fn dispatch_preserves_scalar_types_or_defers_the_whole_object() {
+        use super::{Scalar::*, scalar_object};
+        assert!(scalar_object(" { } \n").unwrap().keys.is_empty());
+        let obj = scalar_object(r#"{"\u0061":"\ud83d\ude00","":"false","b":"\u0000","x":-0,"m":-123,"t":true,"f":false,"n":null}"#).unwrap();
+        assert_eq!(obj.keys, ["a", "", "b", "x", "m", "t", "f", "n"]);
         assert_eq!(
-            string_object(r#"{"\u0061":"\ud83d\ude00","":"false","b":"\u0000"}"#).unwrap(),
-            ["a", "😀", "", "false", "b", "\0"]
+            obj.values,
+            [
+                Text("😀".into()),
+                Text("false".into()),
+                Text("\0".into()),
+                Int(0),
+                Int(-123),
+                Bool(true),
+                Bool(false),
+                Null
+            ]
         );
-        for value in ["1", "false", "true", "null", "{}", "[]", r#"["x","y"]"#] {
+        for value in ["-0", " -12", "999999999999999999"] {
+            let text = format!(r#"{{"k" :  {value} }}"#);
+            assert_eq!(
+                scalar_object(&text).unwrap().values,
+                [Int(value.trim().parse().unwrap())]
+            );
+        }
+        for value in [
+            "-01",
+            "1234567890123456789",
+            "0.1",
+            "1e9",
+            "true0",
+            "NaN",
+            "nul",
+            "{}",
+            "[]",
+            r#"["x","y"]"#,
+        ] {
             let s = format!(r#"{{"a":{value},"b":"ok"}}"#);
-            assert!(string_object(&s).is_none());
+            assert!(scalar_object(&s).is_none());
+            let last = format!(r#"{{"a":"ok","b":{value}}}"#);
+            assert!(scalar_object(&last).is_none());
         }
         for bad in [
             r#"{"a":"one","\u0061":"two"}"#,
@@ -336,12 +429,12 @@ mod tests {
             "{\"a\":\"\n\"}",
             "{}\u{a0}",
         ] {
-            assert!(string_object(bad).is_none(), "{bad:?}");
+            assert!(scalar_object(bad).is_none(), "{bad:?}");
         }
         for count in [16, 17] {
             let items: Vec<_> = (0..count).map(|n| format!(r#""{n}":"ok""#)).collect();
             let body = format!("{{{}}}", items.join(","));
-            assert_eq!(string_object(&body).is_some(), count == 16);
+            assert_eq!(scalar_object(&body).is_some(), count == 16);
         }
     }
 

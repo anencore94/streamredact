@@ -22,7 +22,7 @@ class MCPDiscovery(unittest.IsolatedAsyncioTestCase):
     async def test_argument_types_and_strict_fallback(self):
         from mcp.types import CallToolResult, TextContent
         from streamredact_adapter.litellm_mcp import LiteLLMTools
-        from streamredact_native.streamredact_native import _tool_string_object
+        from streamredact_native.streamredact_native import _tool_scalar_object
 
         calls = []
 
@@ -41,20 +41,37 @@ class MCPDiscovery(unittest.IsolatedAsyncioTestCase):
         for count in (0, 1, 16, 17):
             obj = {f"k{j}": "🙂\0\n한\\\"" * (j + 1) for j in range(count)}
             raw = json.dumps(obj)
-            self.assertEqual(_tool_string_object(raw), obj if count <= 16 else None)
+            self.assertEqual(_tool_scalar_object(raw), obj if count <= 16 else None)
             await dispatch(raw)
             self.assertEqual(list(calls[-1].items()), list(obj.items()))
 
+        for raw in (r'{"k":"first","count":1}', r'{"x":true,"v":false,"y":null,"b":"true"}',
+                    r'{"k":-0,"a":-999999999999999999,"\u0078":999999999999999999}',
+                    json.dumps({"n": -9, "k": "x" * (1 << 20), "rich": True, "end": None})):
+            expected = json.dumps(json.loads(raw))
+            self.assertEqual(json.dumps(_tool_scalar_object(raw)), expected)
+            await dispatch(raw)
+            self.assertEqual(json.dumps(calls[-1]), expected)
+
         for raw in (r'{"k":["1",2,false,null],"x":"ok"}', r'{"k":{"s":"x"},"z":"0"}',
-                    r'{"k":"first","count":1}', r'{"k":-0.125,"v":true,"other":"tail"}'):
-            self.assertIsNone(_tool_string_object(raw))
+                    r'{"n":9999999999999999999}', r'{"k":-0.125,"v":true,"other":"tail"}'):
+            self.assertIsNone(_tool_scalar_object(raw))
             await dispatch(raw)
             self.assertEqual(json.dumps(calls[-1]), json.dumps(json.loads(raw)))
 
         before = len(calls)
+        # Numeric fields are inspected in their decoded form, including -0.
+        zero = LiteLLMTools(["0"])
+        with self.assertRaisesRegex(ValueError, "restricted field"):
+            zero.tools.check(_tool_scalar_object('{"n":-0}'))
+        with self.assertRaisesRegex(PermissionError, "^Tool request denied$"):
+            await zero.call_openai_tool(Session(), {
+                "type": "function", "function": {"name": "read", "arguments": '{"n":-0}'},
+            })
         for raw in (r'{"a":"x","\u0061":"y"}', '{"k":"\x01"}', r'{"a":"ok"}[]',
-                    r'{"a":"\ud800"}', r'{"a":"bad\q"}', r'{"a":"x",}'):
-            self.assertIsNone(_tool_string_object(raw))
+                    r'{"a":"\ud800"}', r'{"a":"bad\q"}', r'{"a":"x",}', r'{"a":-01}',
+                    r'{"n":null,"\u006e":true}', r'{"n":true0}', r'{"a":01}'):
+            self.assertIsNone(_tool_scalar_object(raw))
             with self.assertRaisesRegex(PermissionError, "^Tool request denied$"):
                 await dispatch(raw)
         for prefix in ("x" * (1 << 20), " " * (1 << 20)):
@@ -178,6 +195,8 @@ class Clients(unittest.TestCase):
                         '{"path":"' + r'\u0078' * 4096 + r'DEMO-12345\u0036"}',
                         '{"path":"' + r'\ud83d\ude03' * 4096 + r'\ud800"}',
                         '{"path":"' + r'\"' * 192 + r'\q"}',
+                        r'{"count":2,"path":"DEMO-12345\u0036","debug":false,"next":null}',
+                        r'{"path":false,"p\u0061th":null}',
                         r'{"path":"DEMO-12345\u0036"}',
                         r'{"path":"DEMO-123456","path":"ok"}',
                         r'{"path":"ok","p\u0061th":"ok"}',
