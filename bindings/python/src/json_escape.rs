@@ -110,7 +110,7 @@ fn unit(bytes: &[u8]) -> Option<u16> {
 }
 
 /// Input starts just after the first JSON Unicode escape prefix.
-#[inline]
+#[inline(always)]
 pub(super) fn unicode_escape(digits: &str) -> Option<(char, &str)> {
     let high = unit(digits.as_bytes())?;
     if (0xd800..=0xdbff).contains(&high) {

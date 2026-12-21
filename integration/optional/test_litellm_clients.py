@@ -174,6 +174,10 @@ class Clients(unittest.TestCase):
                     self.assertEqual([item["function"]["name"] for item in catalog], ["lookup"])
                     before = self.provider.snapshot(), list(posts)
                     for raw in (
+                        '{"path":"' + r'\n' * (1 << 19) + r'DEMO-12345\u0036"}',
+                        '{"path":"' + r'\u0078' * 4096 + r'DEMO-12345\u0036"}',
+                        '{"path":"' + r'\ud83d\ude03' * 4096 + r'\ud800"}',
+                        '{"path":"' + r'\"' * 192 + r'\q"}',
                         r'{"path":"DEMO-12345\u0036"}',
                         r'{"path":"DEMO-123456","path":"ok"}',
                         r'{"path":"ok","p\u0061th":"ok"}',
