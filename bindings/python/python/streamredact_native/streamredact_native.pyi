@@ -22,6 +22,7 @@ class Redactor:
 
 @final
 class Scanner:
+    def _blocked_tool_input(self, text: str, probe: bool) -> bool: ...
     def __new__(cls, patterns: Sequence[str] = ...,
                  proximity: Sequence[tuple[str, str, int]] = ..., *,
                  reference: bool = ..., luhn: Sequence[int] | None = ...,

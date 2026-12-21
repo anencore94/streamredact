@@ -47,11 +47,41 @@ fn escape_run<'a>(input: &'a str, buf: &mut String) -> Option<&'a str> {
     Some(&input[end..])
 }
 
+/// Inspect only a bounded prefix of the first value. This path can deny
+/// but never approve. An incomplete escape or unsupported shape just
+/// falls back to normal parsing. Never finish the provisional scan.
+pub(crate) fn blocked_prefix(policy: &streamredact::Policy, input: &str) -> bool {
+    let Some(head) = input.get(..(32 * 1024)) else {
+        return false;
+    };
+    let value = || {
+        let key = whitespace(head).strip_prefix('{')?;
+        let (_, rest) = string(whitespace(key))?;
+        let value = whitespace(whitespace(rest).strip_prefix(':')?);
+        let body = value.strip_prefix('"')?;
+        // Plain values are cheap to borrow. Probe escaped values only.
+        let first = memchr2(b'"', b'\\', body.as_bytes())?;
+        if body.as_bytes()[first] == b'"' {
+            return None;
+        }
+        read_string::<true>(value).map(|(text, _)| text)
+    };
+    value().is_some_and(|text| policy.scan().push(text.as_bytes()).is_some())
+}
+
 fn string(input: &str) -> Option<(Cow<'_, str>, &str)> {
+    read_string::<false>(input)
+}
+
+fn read_string<const PREFIX: bool>(input: &str) -> Option<(Cow<'_, str>, &str)> {
     let mut s = input.strip_prefix('"')?;
     let mut decoded: Option<String> = None;
     loop {
-        let end = memchr2(b'"', b'\\', s.as_bytes())?;
+        let end = match memchr2(b'"', b'\\', s.as_bytes()) {
+            Some(index) => index,
+            None if PREFIX => s.len(),
+            None => return None,
+        };
         let (span, rest) = s.split_at(end);
         if span
             .as_bytes()
@@ -61,6 +91,11 @@ fn string(input: &str) -> Option<(Cow<'_, str>, &str)> {
             .is_some_and(|b| b < 0x20)
         {
             return None;
+        }
+        if PREFIX && rest.is_empty() {
+            let mut buf = decoded?;
+            buf.push_str(span);
+            return Some((Cow::Owned(buf), rest));
         }
         if let Some(tail) = rest.strip_prefix('"') {
             let text = match decoded {
@@ -93,6 +128,9 @@ fn string(input: &str) -> Option<(Cow<'_, str>, &str)> {
         };
         // Consume adjacent escapes without restarting the delimiter search.
         while let Some(code) = s.strip_prefix('\\') {
+            if PREFIX && buf.len() >= 16 * 1024 {
+                return Some((Cow::Owned(decoded?), s));
+            }
             if let Some(digits) = code.strip_prefix('u') {
                 let (ch, tail) = unicode_escape(digits)?;
                 buf.push(ch);
@@ -314,6 +352,40 @@ pub(crate) fn result_fields(input: &str) -> Option<Vec<Cow<'_, str>>> {
 #[cfg(test)]
 mod tests {
     use super::{fields, result_fields};
+
+    #[test]
+    fn provisional_scan_requires_a_stable_decoded_hit() {
+        let policy = streamredact::Policy::compile(&[r"\bDEMO-[0-9]{6}\b"], &[]).unwrap();
+        let tail = "x".repeat(65536);
+        for pad in [0, 16363, 16372, 16373, 16374, 16380, 16384, 32740, 32768] {
+            for suffix in ["X", " ", "한", "_"] {
+                let body = format!(
+                    r#"{{"key":"{} DEMO-12345\u0036{suffix}{tail}"}}"#,
+                    "x".repeat(pad)
+                );
+                let fields = super::fields(&body).unwrap();
+                let blocked = super::blocked_prefix(&policy, &body);
+                let full = policy.first_match(fields[1].as_bytes()).is_some();
+                assert!(!blocked || full, "false positive at {pad} {suffix}");
+                if pad == 0 {
+                    assert_eq!(blocked, full);
+                }
+            }
+        }
+        let dense = r#"DEMO-12345\u0036 "#.repeat(4096);
+        assert!(super::blocked_prefix(
+            &policy,
+            &format!(r#"{{"key":"{dense}"}}"#)
+        ));
+        for body in [
+            r#"{"k":"\ud800"#,
+            r#"{"k":"\q"#,
+            r#"{"k":"\u0z"#,
+            r#"{"a":[1],"k":""#,
+        ] {
+            assert!(!super::blocked_prefix(&policy, &format!("{body}{dense}")));
+        }
+    }
 
     #[test]
     fn escape_runs_preserve_boundaries_and_validate_the_tail() {

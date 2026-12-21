@@ -82,6 +82,43 @@ class MCPDiscovery(unittest.IsolatedAsyncioTestCase):
             await dispatch(json.dumps({"k": embedded}))
         self.assertEqual(len(calls), before)
 
+    async def test_provisional_escaped_argument_and_audit_order(self):
+        from mcp.types import CallToolResult, TextContent
+        from streamredact_adapter.agent import _audit_context
+        from streamredact_adapter.litellm_mcp import LiteLLMTools
+
+        calls = []
+
+        class Session:
+            async def call_tool(self, name, arguments):
+                calls.append(arguments)
+                return CallToolResult(content=[TextContent(type="text", text="ok")])
+
+        guard = LiteLLMTools([r"\bDEMO-[0-9]{6}\b", "restricted-name"])
+
+        async def send(value, name="read"):
+            return await guard.call_openai_tool(Session(), {
+                "type": "function", "function": {"name": name, "arguments": value},
+            })
+
+        for n in (16372, 32744, 32746, 65536):
+            value = '{"k":"' + 'x' * n + r' DEMO-12345\u0036X' + 'y' * 262144 + '"}'
+            await send(value)
+            self.assertEqual(calls[-1], json.loads(value))
+        dense = '{"k":"' + r'DEMO-12345\u0036 ' * 20000 + '"}'
+        token = _audit_context.set({})
+        try:
+            with self.assertRaises(PermissionError):
+                await send(dense, "restricted-name")
+            self.assertEqual(_audit_context.get()["rule_id"], "rule/1")
+        finally:
+            _audit_context.reset(token)
+        for raw in (dense, '{"k":"' + r'\u0078' * 50000 + r'\q"}',
+                    '{"k":"' + 'x' * 262144 + r' DEMO-12345\u0036"}'):
+            with self.assertRaises(PermissionError):
+                await send(raw)
+        self.assertEqual(len(calls), 4)
+
     async def test_cancellation_is_not_retried_or_treated_as_a_policy_error(self):
         from streamredact_adapter.litellm_mcp import LiteLLMTools
 
@@ -197,6 +234,8 @@ class Clients(unittest.TestCase):
                         '{"path":"' + r'\"' * 192 + r'\q"}',
                         r'{"count":2,"path":"DEMO-12345\u0036","debug":false,"next":null}',
                         r'{"path":false,"p\u0061th":null}',
+                        '{"path":"' + r'DEMO-12345\u0036 ' * 20000 + '"}',
+                        '{"path":"DEMO-12345\\u0036 ' + 'x' * 262144 + '"}',
                         r'{"path":"DEMO-12345\u0036"}',
                         r'{"path":"DEMO-123456","path":"ok"}',
                         r'{"path":"ok","p\u0061th":"ok"}',

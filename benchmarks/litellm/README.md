@@ -435,3 +435,40 @@ four-thread tails. For example, the nested-last candidate p99 at
 four threads was 29.53 ms then 6.02 ms. The flat scalar gain held
 in both runs. Dense escapes and general Python fallback remain slower
 than the orjson control on one thread.
+
+## Early denial of escaped MCP arguments
+
+When an ASCII JSON argument is at least 256 KiB, the guard still checks
+the entire raw spelling for a match first. On a raw miss outside an audit
+context it can inspect up to 32 KiB of input for an escaped first string
+value. Only a settled hit from the streaming scanner can deny early. The
+guard never treats the end of this prefix as a word boundary. A miss,
+incomplete escape or unsupported shape goes through normal decoding and
+all policy checks. Audited requests keep their original rule ordering.
+
+Run the [same synthetic converter benchmark](mcp_arguments.py) on the
+M2 setup above with each wheel. Each run checks 200 timed calls per case,
+including controls with an early escaped match and a dense near miss.
+
+```sh
+python -I benchmarks/litellm/mcp_arguments.py --scalars --prefix
+python -I benchmarks/litellm/mcp_arguments.py --scalars --prefix --decoder orjson
+```
+
+| Valid unique keys | Baseline 2a7c53d | With early denial |
+| --- | --- | --- |
+| Installed decoder | [CSV](prefix-before-installed.csv) | [CSV](prefix-after-installed.csv) |
+| orjson decoder control | [CSV](prefix-before-orjson.csv) | [CSV](prefix-after-orjson.csv) |
+
+With the installed decoder, one-thread 1 MiB p50 fell from 599 to 52 µs
+for dense escaped matches and from 137 to 16 µs for a single early
+escaped match. Four-thread dense p99 fell from 1,035 to 86 µs.
+Both decoder choices benefit because the guard can reject before either
+decoder runs. All 48,000 timed verdicts agreed with the fixtures, with
+zero denied tool executions.
+
+Throughput rose in 42 of 60 cases with the installed decoder. A negative
+probe costs extra work. Four-thread dense near-miss p50 rose from 717 to
+835 µs. At one thread orjson with the same guard still wins that case
+(369 versus 625 µs), floats and nested objects. The [HTTP checks](../../integration/optional/test_litellm_clients.py)
+verify denials at the tool and provider boundaries separately from timing.
