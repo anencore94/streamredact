@@ -65,7 +65,21 @@ class Sink:
         return RESULT
 
 
-def run(guard, size, kind, workers):
+def responses_turn(raw, count):
+    from openai.types.responses import Response, ResponseFunctionToolCall
+
+    # Only the last call is authorized. Earlier siblings must not execute.
+    calls = [ResponseFunctionToolCall(
+        type="function_call", call_id=f"other_{i}", name="write", status="completed", arguments="{}",
+    ) for i in range(count - 1)]
+    calls.append(ResponseFunctionToolCall(
+        type="function_call", call_id="chosen", name="read", status="completed", arguments=raw,
+    ))
+    return Response.model_construct(object="response", status="completed", output=calls,
+                                    error=None, incomplete_details=None)
+
+
+def run(guard, size, kind, workers, responses=None, count=1):
     raw, deny = fixture(size, kind)
     expected = ("read", json.loads(raw))
 
@@ -74,6 +88,8 @@ def run(guard, size, kind, workers):
 
     expected_shape = shape(expected[1])
     request = {"type": "function", "function": {"name": "read", "arguments": raw}}
+    if responses:
+        turn = responses_turn(raw, count)
     barrier = threading.Barrier(workers, timeout=60)
 
     async def measure():
@@ -87,7 +103,11 @@ def run(guard, size, kind, workers):
             before = sink.calls
             t = time.perf_counter_ns()
             try:
-                result = await guard.call_openai_tool(sink, request)
+                if responses:
+                    response = turn.model_dump(mode="python") if responses == "dump" else turn
+                    result = await guard.call_response_tool(sink, response, call_id="chosen", expected_name="read")
+                else:
+                    result = await guard.call_openai_tool(sink, request)
             except PermissionError as error:
                 elapsed = time.perf_counter_ns() - t
                 if not deny or sink.calls != before or str(error) != "Tool request denied":
@@ -120,6 +140,8 @@ if __name__ == "__main__":
     parser.add_argument("--prefix", action="store_true", help="include escaped prefix hits and near misses")
     parser.add_argument("--decoder", choices=("installed", "orjson"), default="installed",
                         help="replace only the argument decoder in this synthetic process")
+    parser.add_argument("--responses", choices=("direct", "dump"),
+                        help="select a Responses call directly or after a full SDK model_dump")
     args = parser.parse_args()
     cases = ("clean", "late", "escapes", "newlines", "dense", "nested", "integer", "unicode", "early")
     if args.scalars:
@@ -128,7 +150,8 @@ if __name__ == "__main__":
         cases += ("dense-miss", "one-escaped")
     guard = LiteLLMTools([r"DEMO-[0-9]{6}"])
     writer = csv.writer(sys.stdout, lineterminator="\n")
-    writer.writerow(["bytes", "case", "workers", "decision", "samples", "p50_us", "p95_us", "p99_us",
+    extra = ["selection", "output_items"] if args.responses else []
+    writer.writerow(extra + ["bytes", "case", "workers", "decision", "samples", "p50_us", "p95_us", "p99_us",
                      "cpu_us", "calls_s", "cumulative_rss_mib"])
     with ExitStack() as stack:
         if args.decoder == "orjson":
@@ -140,8 +163,10 @@ if __name__ == "__main__":
 
             stack.enter_context(patch.object(litellm_mcp, "_tool_scalar_object", orjson.loads))
             stack.enter_context(patch.object(litellm_mcp, "_load_json", orjson.loads))
-        for size in (256, 1 << 20):
-            for kind in cases:
-                for workers in (1, 4):
-                    writer.writerow(run(guard, size, kind, workers))
-                    sys.stdout.flush()
+        for count in ((1, 32) if args.responses else (1,)):
+            prefix = [args.responses, count] if args.responses else []
+            for size in (256, 1 << 20):
+                for kind in cases:
+                    for workers in (1, 4):
+                        writer.writerow(prefix + run(guard, size, kind, workers, args.responses, count))
+                        sys.stdout.flush()

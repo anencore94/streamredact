@@ -119,6 +119,44 @@ class MCPDiscovery(unittest.IsolatedAsyncioTestCase):
                 await send(raw)
         self.assertEqual(len(calls), 4)
 
+    async def test_responses_selection_and_routing(self):
+        from mcp.types import CallToolResult, TextContent
+        from streamredact_adapter.litellm_mcp import LiteLLMTools
+
+        calls = []
+
+        class Session:
+            async def call_tool(self, name, arguments):
+                calls.append((name, arguments))
+                return CallToolResult(content=[TextContent(type="text", text="found DEMO-123456")])
+
+        tools = LiteLLMTools([r"DEMO-[0-9]{6}"])
+        item = {"type": "function_call", "name": "lookup", "status": "completed", "id": "fc_1",
+                "arguments": '{"path":"ok"}', "call_id": "call_1"}
+        other = dict(item, call_id="call_2", id="fc_2", name="write", arguments='{"path":"other"}')
+
+        async def dispatch(output, key="call_1", name="lookup"):
+            response = {"object": "response", "status": "completed", "output": output}
+            return await tools.call_response_tool(Session(), response, call_id=key, expected_name=name)
+
+        for output, key, name in [
+            ([item], "fc_1", "lookup"), ([item], "", "lookup"), ([item], None, "lookup"),
+            ([item], "call_1", "write"), ([item, other], "call_2", "lookup"),
+            ([item, other, other], "call_1", "lookup"), ([item, None], "call_1", "lookup"),
+            ([dict(item, call_id="DEMO-123456")], "DEMO-123456", "lookup"),
+        ]:
+            with self.assertRaisesRegex(PermissionError, "^Tool request denied$"):
+                await dispatch(output, key, name)
+        for patch in ({"namespace": "other"}, {"async": True}, {"async_": True},
+                      {"caller": {"type": "program"}}, {"call_id": None}, {"arguments": {}},
+                      {"status": None}, {"name": "other"}, {"arguments": '{"a":1,"a":2}'}):
+            with self.assertRaisesRegex(PermissionError, "^Tool request denied$"):
+                await dispatch([item | patch])
+        self.assertEqual(calls, [])
+        result = await dispatch([{"type": "reasoning"}, other, item | {"caller": {"type": "direct"}}])
+        self.assertEqual(calls, [("lookup", {"path": "ok"})])
+        self.assertEqual(result.content[0].text, "found [REDACTED]")
+
     async def test_cancellation_is_not_retried_or_treated_as_a_policy_error(self):
         from streamredact_adapter.litellm_mcp import LiteLLMTools
 
@@ -162,6 +200,14 @@ class MCPDiscovery(unittest.IsolatedAsyncioTestCase):
                 else:
                     with self.assertRaisesRegex(PermissionError, "^Tool catalog denied$"):
                         await guard.load_mcp_tools(client)
+                self.assertEqual(cursors, [None, "next"])
+                cursors.clear()
+                if mode == "ok":
+                    definitions = await guard.load_response_tools(client)
+                    self.assertEqual(definitions, [dict(t["function"], type="function") for t in catalog])
+                else:
+                    with self.assertRaisesRegex(PermissionError, "^Tool catalog denied$"):
+                        await guard.load_response_tools(client)
                 self.assertEqual(cursors, [None, "next"])
 
 
@@ -276,6 +322,54 @@ class Clients(unittest.TestCase):
                     clean = await tools.call_openai_tool(session, call('{"path":"DEMO-12345X"}'))
                     self.assertEqual(clean.content[0].text, "ok")
                     self.assertEqual(calls, ["secret", "error", "embedded", "DEMO-12345X"])
+
+        asyncio.run(exercise())
+
+    def test_mcp_responses_loop(self):
+        from mcp import Client
+        from optional.test_mcp_client import service
+        from streamredact_adapter.litellm_mcp import LiteLLMTools
+
+        tools = LiteLLMTools([r"DEMO-[0-9]{6}"])
+
+        async def exercise():
+            with service(tool_name="lookup") as (url, posts, calls):
+                async with Client(url) as session:
+                    catalog = await tools.load_response_tools(session)
+                    self.assertEqual([item["name"] for item in catalog], ["lookup"])
+                    for stream in (False, True):
+                        self.provider.reply = {"arguments": r'{"path":"secre\u0074"}'}
+                        prompt = {"role": "user", "content": "lookup"}
+                        response = self.ai.responses.create(model="demo", input=[prompt], tools=catalog, stream=stream)
+                        if stream:
+                            with response as events:
+                                response = completed_response(events)
+                        item = response.output[0]
+                        wire = response.model_dump(exclude_none=True)
+                        call = wire["output"][0]
+                        before = self.provider.snapshot(), list(posts), list(calls)
+                        for bad in (wire | {"status": "incomplete"}, wire | {"error": {}},
+                                    wire | {"incomplete_details": {}}, wire | {"output": [call, call]},
+                                    wire | {"output": [call | {"status": "in_progress"}]},
+                                    wire | {"output": [call | {"type": "custom_tool_call"}]},
+                                    wire | {"output": [call | {"arguments": r'{"path":"DEMO-12345\u0036"}'}]},
+                                    wire | {"output": [call | {"arguments": '{"path":'}]}):
+                            with self.assertRaisesRegex(PermissionError, "^Tool request denied$"):
+                                await tools.call_response_tool(
+                                    session, bad, call_id=item.call_id, expected_name="lookup")
+                        self.assertEqual((self.provider.snapshot(), posts, calls), before)
+                        result = await tools.call_response_tool(
+                            session, response, call_id=item.call_id, expected_name="lookup")
+                        self.assertEqual(calls, before[2] + ["secret"])
+                        self.assertEqual(result.content[0].text, "found [REDACTED]")
+                        self.provider.reply = "public"
+                        output = {"type": "function_call_output", "call_id": item.call_id,
+                                  "output": result.content[0].text}
+                        reply = self.ai.responses.create(model="demo", input=[prompt, call, output])
+                        self.assertEqual(reply.output_text, "public")
+                        sent = json.dumps(self.provider.bodies[-1][1])
+                        self.assertIn("found [REDACTED]", sent)
+                        self.assertNotIn("DEMO-", sent)
 
         asyncio.run(exercise())
 

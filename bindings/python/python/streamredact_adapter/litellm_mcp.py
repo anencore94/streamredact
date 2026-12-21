@@ -6,6 +6,51 @@ from .agent import _audit_context, _load_json
 from .interceptors import ToolPolicy
 
 
+def _field(item, key):
+    # SDK responses can contain large unrelated items. Read only the fields
+    # required for routing instead of materializing the entire turn.
+    return item.get(key) if isinstance(item, dict) else getattr(item, key, None)
+
+
+def _response_call(response, call_id, expected_name):
+    output = _field(response, "output")
+    if (_field(response, "object") != "response" or _field(response, "status") != "completed"
+            or _field(response, "error") is not None or _field(response, "incomplete_details") is not None
+            or not isinstance(output, list)
+            or type(call_id) is not str or not call_id.strip()
+            or type(expected_name) is not str or not expected_name.strip()):
+        raise ValueError
+
+    selected = None
+    seen = set()
+    for item in output:
+        kind = _field(item, "type")
+        key = _field(item, "call_id")
+        if type(kind) is not str or not kind:
+            raise ValueError
+        if key is None and kind != "function_call":
+            continue
+        if type(key) is not str or not key.strip() or key in seen:
+            raise ValueError
+        seen.add(key)
+        if key != call_id:
+            continue
+        # LiteLLM's MCP helper only routes by name. Never discard the
+        # namespace or convert a program call to a direct invocation.
+        caller = _field(item, "caller")
+        flags = (_field(item, "async"), _field(item, "async_"))
+        if (kind != "function_call" or _field(item, "status") != "completed"
+                or _field(item, "name") != expected_name
+                or _field(item, "namespace") is not None
+                or (caller is not None and _field(caller, "type") != "direct")
+                or any(flag is not None and flag is not False for flag in flags)):
+            raise ValueError
+        selected = {"name": expected_name, "arguments": _field(item, "arguments")}
+    if selected is None:
+        raise ValueError
+    return selected
+
+
 class LiteLLMTools:
     """Check OpenAI tool definitions and function calls, then mask MCP results."""
 
@@ -14,6 +59,15 @@ class LiteLLMTools:
 
     async def load_mcp_tools(self, session):
         """Check the catalog LiteLLM exposes to the model, without changing schemas."""
+        return await self._catalog(session)
+
+    async def load_response_tools(self, session):
+        """Return the checked catalog in the OpenAI Responses tool format."""
+        from litellm.mcp_client.tools import transform_mcp_tool_to_openai_responses_api_tool
+
+        return await self._catalog(session, transform_mcp_tool_to_openai_responses_api_tool)
+
+    async def _catalog(self, session, convert=None):
         from litellm.mcp_client import load_mcp_tools
         from mcp import Client
 
@@ -32,16 +86,30 @@ class LiteLLMTools:
 
         try:
             source = Pages()
-            catalog = await load_mcp_tools(source, format="openai")
+            if convert is None:
+                catalog = await load_mcp_tools(source, format="openai")
+                names = [item["function"]["name"] for item in catalog]
+            else:
+                catalog = [convert(tool) for tool in await load_mcp_tools(source, format="mcp")]
+                names = [item["name"] for item in catalog]
             # LiteLLM may return a partial catalog after a repeated cursor,
             # listing deadline or page cap. Never publish an ambiguous list.
-            names = [item["function"]["name"] for item in catalog]
-            if not source.complete or len(set(names)) != len(names):
+            if (not source.complete or any(type(n) is not str or not n.strip() for n in names)
+                    or len(set(names)) != len(names)):
                 raise ValueError
             self.tools.check(catalog)
             return catalog
         except Exception:
             raise PermissionError("Tool catalog denied") from None
+
+    async def call_response_tool(self, session, response, *, call_id, expected_name):
+        """Dispatch one caller-authorized function from a completed Responses turn."""
+        try:
+            selected = _response_call(response, call_id, expected_name)
+            self.tools.check(call_id)
+        except Exception:
+            raise PermissionError("Tool request denied") from None
+        return await self.call_openai_tool(session, {"type": "function", "function": selected})
 
     async def call_openai_tool(self, session, tool_call):
         """Dispatch a complete function call at most once. Never retry a denied result."""
