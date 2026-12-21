@@ -168,10 +168,9 @@ class StreamRedactGuardrail(CustomGuardrail):
             if not isinstance(text, str):
                 raise GuardrailRaisedException(guardrail_name=self.guardrail_name, message="Unsupported DLP input")
             if self.action == "mask" and input_type == "request":
-                masked, rules = self.rules.mask(text)
-                code = [r for r in rules if r.startswith("code/")]
-                if code:
-                    self._deny(input_type, code[0])
+                masked, blocked = self.rules.mask_for_gateway(text)
+                if blocked is not None:
+                    self._deny(input_type, blocked)
                 out.append(masked)
                 continue
             hit = self.rules.first(text.encode("utf-8", errors="surrogatepass"))

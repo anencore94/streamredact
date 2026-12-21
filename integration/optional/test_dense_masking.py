@@ -25,6 +25,7 @@ class DenseMasking(unittest.TestCase):
                 text = "x" * size + "".join(rng.choices(atoms, k=40))
                 # The indexed template forces the existing streaming scan for
                 # each suffix and produces the same markers as the default.
+                self.assertEqual(rules.mask_for_gateway(text), (rules.mask(text)[0], None))
                 self.assertEqual(rules.mask(text), rules.mask(text, "[REDACTED:{rule!s}]"))
         self.assertEqual(rules.mask("abc")[1], ["pattern/0", "pattern/2"])
         with self.assertRaises(ValueError):
@@ -68,8 +69,11 @@ class DenseMasking(unittest.TestCase):
             source.write_text(reference)
             settings = {"dlp_code_files": [str(source)], "dlp_code_width": 32}
             rules = NamedRules(settings)
+            self.assertEqual(rules.mask_for_gateway("clean"), ("clean", None))
+            self.assertEqual(rules.mask("clean"), ("clean", []))
             self.assertEqual(rules.mask(reference), ("[REDACTED:code/source.py]", ["code/source.py"]))
             rules = NamedRules({**settings, "dlp_patterns": [reference]})
+            self.assertEqual(rules.mask_for_gateway(reference), (None, "code/source.py"))
             self.assertEqual(rules.mask(reference), (MARKER, ["pattern/0", "code/source.py"]))
 
 
@@ -101,7 +105,7 @@ class LiveMasking(unittest.TestCase):
                         "dlp_code_files": [str(source)], "dlp_code_width": 32}
             with proxy(settings) as (port, provider):
                 path, body = ROUTES["chat"]
-                count = MAX_FINDINGS + 1
+                count = 32768
                 raw = (VALUE + " ") * count
                 status, _ = call(port, path, body(raw + "done"))
                 self.assertEqual(status, 200)

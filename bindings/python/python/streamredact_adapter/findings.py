@@ -112,10 +112,26 @@ class NamedRules:
     def first(self, data):
         return next(self.findings(data, limit=1), None)
 
+    def mask_for_gateway(self, text):
+        """Return (safe text, None) or (None, blocking code rule)."""
+        data = text.encode("utf-8", errors="surrogatepass")
+        if self.code is not None:
+            hit = next(self._code_findings(data), None)
+            if hit is not None:
+                return None, hit[0]
+        if self.scanner is None:
+            return text, None
+        # The gateway needs only the transformed field, never an audit list.
+        masked = self.scanner._mask_named(data, self._markers)
+        if masked is None:
+            return text, None
+        return masked[0].decode("utf-8", errors="replace"), None
+
     def mask(self, text, template="[REDACTED:{rule}]"):
         """Replace each match in a str and return (masked text, rule names)."""
         data = text.encode("utf-8", errors="surrogatepass")
-        if self.code is None and template == "[REDACTED:{rule}]":
+        code = list(self._code_findings(data)) if self.code is not None else []
+        if not code and self.scanner is not None and template == "[REDACTED:{rule}]":
             masked = self.scanner._mask_named(data, self._markers)
             if masked is None:
                 return text, []
@@ -124,7 +140,6 @@ class NamedRules:
         # Report limits must never truncate a transformation. Each match
         # advances at least one byte. Merge the single code hit in byte order.
         spans = self._pattern_findings(data, len(data))
-        code = list(self._code_findings(data)) if self.code is not None else []
         if code:
             spans = merge(spans, code, key=itemgetter(1))
         names = []
