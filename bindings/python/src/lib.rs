@@ -7,7 +7,7 @@ use pyo3::{
     exceptions::{PyRuntimeError, PyUnicodeDecodeError, PyValueError},
     marker::Ungil,
     prelude::*,
-    types::{PyBytes, PyBytesMethods, PyDict, PyDictMethods, PyString},
+    types::{PyBytes, PyBytesMethods, PyDict, PyDictMethods, PyFloat, PyString},
 };
 use std::sync::Arc;
 use streamredact::{CodeIndex as NativeIndex, CodeScan, Hit, Policy, Scan};
@@ -554,6 +554,13 @@ fn _tool_scalar_object<'py>(py: Python<'py>, text: &str) -> PyResult<Option<Boun
         match value {
             Scalar::Text(text) => result.set_item(key, text.as_ref())?,
             Scalar::Int(number) => result.set_item(key, number)?,
+            Scalar::Decimal(token) => {
+                let number = py.get_type::<PyFloat>().call1((token,))?;
+                if !number.extract::<f64>()?.is_finite() {
+                    return Ok(None);
+                }
+                result.set_item(key, number)?;
+            }
             Scalar::Bool(flag) => result.set_item(key, flag)?,
             Scalar::Null => result.set_item(key, py.None())?,
         }

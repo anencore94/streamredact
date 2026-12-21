@@ -178,8 +178,26 @@ fn integer(s: &str) -> Option<(&str, &str)> {
 pub(crate) enum Scalar<'a> {
     Text(Cow<'a, str>),
     Int(i64),
+    Decimal(&'a str),
     Bool(bool),
     Null,
+}
+
+// Validate the JSON grammar here but let Python round the original token,
+// including the sign of -0.0, just as its default JSON decoder does.
+fn decimal<'a>(input: &'a str, mut tail: &'a str) -> Option<(Scalar<'a>, &'a str)> {
+    fn digits(s: &str) -> Option<&str> {
+        let n = s.bytes().take(33).take_while(u8::is_ascii_digit).count();
+        (1..=32).contains(&n).then(|| &s[n..])
+    }
+    if let Some(rest) = tail.strip_prefix('.') {
+        tail = digits(rest)?;
+    }
+    if let Some(rest) = tail.strip_prefix(['e', 'E']) {
+        tail = digits(rest.strip_prefix(['+', '-']).unwrap_or(rest))?;
+    }
+    let len = input.len() - tail.len();
+    (len <= 32).then(|| (Scalar::Decimal(&input[..len]), tail))
 }
 
 fn scalar(s: &str) -> Option<(Scalar<'_>, &str)> {
@@ -190,6 +208,9 @@ fn scalar(s: &str) -> Option<(Scalar<'_>, &str)> {
         }
         b'-' | b'0'..=b'9' => {
             let (token, rest) = integer(s)?;
+            if rest.starts_with(['.', 'e', 'E']) {
+                return decimal(s, rest);
+            }
             Some((Scalar::Int(token.parse().ok()?), rest))
         }
         b't' => Some((Scalar::Bool(true), s.strip_prefix("true")?)),
@@ -298,17 +319,14 @@ pub(crate) fn scalar_object(input: &str) -> Option<FlatObject<'_>> {
         let n = last
             .bytes()
             .rev()
-            .take(19)
+            .take(33)
             .take_while(u8::is_ascii_digit)
             .count();
+        // Leave large integers on the fallback path without decoding
+        // a preceding large string. A long fractional part may still fit.
         let before = &last[..last.len() - n];
-        if n > 18
-            || !before
-                .strip_suffix('-')
-                .unwrap_or(before)
-                .trim_end()
-                .ends_with(':')
-        {
+        let prefix = before.strip_suffix(['+', '-']).unwrap_or(before);
+        if n > 32 || (n > 18 && !prefix.ends_with(['.', 'e', 'E'])) {
             return None;
         }
     }
@@ -467,6 +485,16 @@ mod tests {
                 Null
             ]
         );
+        for value in [
+            "-0.0",
+            "1e9",
+            "-1.2E+30",
+            "5e-324",
+            "0.123456789012345678901234567890",
+        ] {
+            let text = format!(r#"{{"k":{value}}}"#);
+            assert_eq!(scalar_object(&text).unwrap().values, [Decimal(value)]);
+        }
         for value in ["-0", " -12", "999999999999999999"] {
             let text = format!(r#"{{"k" :  {value} }}"#);
             assert_eq!(
@@ -477,8 +505,14 @@ mod tests {
         for value in [
             "-01",
             "1234567890123456789",
-            "0.1",
-            "1e9",
+            "0.",
+            "1.e2",
+            "1e",
+            "1e+",
+            "-.4",
+            "01.2",
+            "1e-2.5",
+            "0.1234567890123456789012345678901",
             "true0",
             "NaN",
             "nul",

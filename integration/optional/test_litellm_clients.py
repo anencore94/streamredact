@@ -39,6 +39,27 @@ class MCPDiscovery(unittest.IsolatedAsyncioTestCase):
                 "type": "function", "function": {"name": "read", "arguments": raw},
             })
 
+        for token in ("-0.0", "0E-8", "-0e99", "1.25E+3", "0.5", "5e-324", "-1e-500",
+                      "1.7976931348623157e308", "0.123456789012345678901234567890"):
+            raw = '{"x":' + token + ',"note":"ok","y":' + token + '}'
+            expected = json.dumps(json.loads(raw))
+            self.assertEqual(json.dumps(_tool_scalar_object(raw)), expected)
+            await dispatch(raw)
+            self.assertEqual(json.dumps(calls[-1]), expected)
+
+        before = len(calls)
+        restricted = LiteLLMTools([r"1234\.5"])
+        with self.assertRaisesRegex(PermissionError, "^Tool request denied$"):
+            await restricted.call_openai_tool(Session(), {
+                "type": "function", "function": {"name": "read", "arguments": '{"x":1.2345e3}'},
+            })
+        for invalid in ("1.", "01.2", "1e+", "1.e1", "1e2e3", ".5", "-1e999", "1.0_0"):
+            raw = '{"x":' + invalid + '}'
+            self.assertIsNone(_tool_scalar_object(raw))
+            with self.assertRaisesRegex(PermissionError, "^Tool request denied$"):
+                await dispatch(raw)
+        self.assertEqual(len(calls), before)
+
         for count in (0, 1, 16, 17):
             obj = {f"k{j}": "🙂\0\n한\\\"" * (j + 1) for j in range(count)}
             raw = json.dumps(obj)
@@ -55,7 +76,7 @@ class MCPDiscovery(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(json.dumps(calls[-1]), expected)
 
         for raw in (r'{"k":["1",2,false,null],"x":"ok"}', r'{"k":{"s":"x"},"z":"0"}',
-                    r'{"n":9999999999999999999}', r'{"k":-0.125,"v":true,"other":"tail"}'):
+                    r'{"n":9999999999999999999}', r'{"k":0.1234567890123456789012345678901}'):
             self.assertIsNone(_tool_scalar_object(raw))
             await dispatch(raw)
             self.assertEqual(json.dumps(calls[-1]), json.dumps(json.loads(raw)))

@@ -617,3 +617,33 @@ the policy fixed and changes one operation.
 These are within-route comparisons. The archived Chat result has only
 30 throughput wins in 60 cases versus orjson, with 19 losses above 5%.
 See [the input breakdown](#early-denial-of-escaped-mcp-arguments).
+
+## Decimal tool arguments
+
+A tool sends a long note and a weight of 0.5. Previously the trailing
+fraction sent the entire object back through Python JSON decoding. In
+100 profiled one-worker calls with a 1 MiB input, Python raw_decode took
+79 of 86 ms. Rust now validates the token and passes just the original
+number to Python for rounding. The same profile took 16 ms in total.
+Signed zero, exponents and rounding follow the existing Python decoder.
+Overflow, malformed numbers and restricted decoded values do not reach
+the tool. See the [dispatch tests](../../integration/optional/test_litellm_clients.py).
+
+Run the commands under [early denial](#early-denial-of-escaped-mcp-arguments)
+with each installed wheel on the M2. This run used Python 3.12.11, LiteLLM
+1.115.0.dev1 and orjson 3.13.0. Each cell shows p50 / p99 microseconds
+over 200 timed calls to the in-memory sink. The orjson substitution
+measures valid unique keys only and cannot enforce duplicate rejection.
+
+| Input | Workers | [Before d189ebe](decimal-before.csv) | [After](decimal-after.csv) | [orjson control](decimal-orjson.csv) |
+| --- | ---: | ---: | ---: | ---: |
+| 256 B | 1 | 12.79 / 17.67 | 10.92 / 11.17 | 10.88 / 11.25 |
+| 256 B | 4 | 12.79 / 18.79 | 10.88 / 16.63 | 10.88 / 17.08 |
+| 1 MiB | 1 | 825 / 921 | 129 / 156 | 298 / 461 |
+| 1 MiB | 4 | 3,194 / 5,950 | 487 / 556 | 1,266 / 1,688 |
+
+Across the 60 cases throughput increased in 46 versus the previous
+wheel and 38 versus orjson. Two four-worker 1 MiB cases lost over 5%
+versus the previous wheel (escapes and dense matches). The median
+throughput ratio was 1.007 across all workloads. All 36,000 decisions
+matched the expected outcomes with no denied tool executions.
