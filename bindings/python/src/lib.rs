@@ -7,7 +7,7 @@ use pyo3::{
     exceptions::{PyRuntimeError, PyUnicodeDecodeError, PyValueError},
     marker::Ungil,
     prelude::*,
-    types::{PyBytes, PyBytesMethods, PyString},
+    types::{PyBytes, PyBytesMethods, PyDict, PyDictMethods, PyString},
 };
 use std::sync::Arc;
 use streamredact::{CodeIndex as NativeIndex, CodeScan, Hit, Policy, Scan};
@@ -188,16 +188,17 @@ impl Scanner {
     #[pyo3(signature = (text, *, include_raw=false))]
     fn _result_rules(&self, py: Python<'_>, text: &str, include_raw: bool) -> Option<Vec<usize>> {
         inspect_field(py, text.len(), || {
+            let body = tool_arguments::whitespace(text);
             if include_raw {
                 if let Some(hit) = self.0.first_match(text.as_bytes()) {
                     return Some(vec![hit.rule]);
                 }
-                // Metadata keys and plain tool output need only the raw scan.
-                if !text.trim_start().starts_with(['{', '[', '"']) {
+                // Preserve the Unicode whitespace fallback for JSON-shaped fields.
+                if !body.trim_start().starts_with(['{', '[', '"']) {
                     return Some(Vec::new());
                 }
             }
-            let fields = tool_arguments::result_fields(text)?;
+            let fields = tool_arguments::result_fields(body)?;
             let hit = fields
                 .iter()
                 .find_map(|field| self.0.first_match(field.as_bytes()));
@@ -533,6 +534,21 @@ fn preset_rules(name: &str) -> PyResult<Vec<(&'static str, &'static str, bool)>>
         .ok_or_else(|| PyValueError::new_err("unknown preset name"))
 }
 
+/// Parse a flat object of strings into a private, insertion-ordered dict.
+#[pyfunction]
+fn _tool_string_object<'py>(py: Python<'py>, text: &str) -> PyResult<Option<Bound<'py, PyDict>>> {
+    let Some(fields) = inspect_field(py, text.len(), || tool_arguments::string_object(text)) else {
+        return Ok(None);
+    };
+    let result = PyDict::new(py);
+    let mut pairs = fields.as_slice();
+    while let [key, value, rest @ ..] = pairs {
+        result.set_item(key.as_ref(), value.as_ref())?;
+        pairs = rest;
+    }
+    Ok(Some(result))
+}
+
 /// Ordered keys and values, or None when the full Python JSON decoder is needed.
 #[pyfunction]
 fn _tool_string_fields<'a>(
@@ -545,6 +561,7 @@ fn _tool_string_fields<'a>(
 #[pymodule]
 fn streamredact_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(normalize_for_match, module)?)?;
+    module.add_function(wrap_pyfunction!(_tool_string_object, module)?)?;
     module.add_function(wrap_pyfunction!(_tool_string_fields, module)?)?;
     module.add_function(wrap_pyfunction!(preset_names, module)?)?;
     module.add_function(wrap_pyfunction!(preset_rules, module)?)?;

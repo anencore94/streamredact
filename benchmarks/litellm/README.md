@@ -301,3 +301,44 @@ after five warmups. It does not use the private gateway conversion.
 | --- | --- | --- | --- |
 | [24 callback cases](text_fields.py) | [CSV](boundaries-masked-before.csv) | [CSV](boundaries-masked-ids.csv) | [CSV](boundaries-masked-pyo.csv) |
 | [18 audit cases](named_mask.py) | [CSV](boundaries-report-before.csv) | [CSV](boundaries-report-ids.csv) | [CSV](boundaries-report-pyo.csv) |
+
+## OpenAI tool arguments to MCP
+
+For a 1 MiB clean argument, cProfile attributed about 47 of 52 ms over
+60 calls to CPython's raw JSON decoder. The new decoder reconstructs
+ordered dictionaries directly for ASCII JSON objects containing up to
+16 string pairs, including escaped Unicode. It hands other shapes to the
+strict Python decoder. Both paths check the original text and decoded
+fields before dispatch. Long runs of JSON whitespace in embedded documents
+also benefit from skipping 32 identical bytes at a time.
+
+Run [mcp_arguments.py](mcp_arguments.py) with
+`python -I benchmarks/litellm/mcp_arguments.py` after installing each
+release-mode wheel. The paired runs used an Apple M2, Python 3.12.11,
+LiteLLM 1.113.0 and MCP 2.4.0. The same synthetic policy
+`DEMO-[0-9]{6}` handled 256 B and 1 MiB inputs with one or four threads.
+Each thread warms up five times. Each row then records 200 calls total.
+Latency covers the guard, real LiteLLM converter on allowed requests,
+in-memory tool and result processing. There is no network or model.
+Throughput and worker CPU include verification of each result, forwarded
+arguments and call count. RSS is the cumulative process high-water mark.
+
+| Input | Workers | [Baseline ebfe607](mcp-arguments-before.csv) p50 µs | [Candidate](mcp-arguments-after.csv) p50 µs |
+| --- | ---: | ---: | ---: |
+| 256 B clean | 1 | 11.63 | 9.92 |
+| 1 MiB clean | 1 | 814.75 | 127.31 |
+| 1 MiB escaped match at end | 4 | 3166.21 | 348.85 |
+| 1 MiB repeated newline escapes | 1 | 1746.96 | 926.46 |
+| 1 MiB dense escaped matches | 1 | 1068.85 | 541.75 |
+| 1 MiB space-padded embedded JSON | 1 | 2366.29 | 171.02 |
+| 1 MiB literal Korean | 1 | 773.81 | 774.38 |
+
+An exploratory [decoder-only run](mcp-arguments-flat.csv) still took
+1980 µs for the padded document, prompting the whitespace change.
+The final pair passed all 7,200 timed decisions per wheel with zero
+denied dispatches. Throughput rose in 30 of 36 cases. The four-thread
+1 MiB early raw denial fell from 238k to 216k calls/s despite bypassing
+the decoder. Mixed integer and literal Unicode inputs still use Python.
+Four-thread integer p99 rose from 3.55 to 6.11 ms. Tails are sensitive
+to scheduling with only 200 samples. See the [HTTP integration tests](../../integration/optional/test_litellm_clients.py)
+for checks at the wire boundary.

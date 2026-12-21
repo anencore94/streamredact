@@ -4,7 +4,15 @@ use crate::json_escape::{short_escape, unicode_escape};
 use memchr::memchr2;
 use std::borrow::Cow;
 
-fn whitespace(s: &str) -> &str {
+pub(super) fn whitespace(mut s: &str) -> &str {
+    // Skip long runs of a single JSON whitespace byte in padded tool text.
+    // Only advance over known ASCII, so every slice remains on a UTF-8 boundary.
+    if s.len() >= 32 && matches!(s.as_bytes()[0], b' ' | b'\t' | b'\n' | b'\r') {
+        let block = [s.as_bytes()[0]; 32];
+        while s.as_bytes().starts_with(&block) {
+            s = &s[block.len()..];
+        }
+    }
     s.trim_start_matches([' ', '\t', '\n', '\r'])
 }
 
@@ -88,7 +96,7 @@ impl<'a> Document<'a> {
                 self.fields.push(text);
                 Some(tail)
             }
-            b'{' => self.object(whitespace(&s[1..]), depth),
+            b'{' => self.object::<false>(whitespace(&s[1..]), depth),
             b'[' => {
                 let mut tail = whitespace(&s[1..]);
                 if let Some(rest) = tail.strip_prefix(']') {
@@ -127,7 +135,11 @@ impl<'a> Document<'a> {
         }
     }
 
-    fn object(&mut self, mut tail: &'a str, depth: usize) -> Option<&'a str> {
+    fn object<const STRINGS_ONLY: bool>(
+        &mut self,
+        mut tail: &'a str,
+        depth: usize,
+    ) -> Option<&'a str> {
         if let Some(rest) = tail.strip_prefix('}') {
             return Some(rest);
         }
@@ -142,7 +154,13 @@ impl<'a> Document<'a> {
             keys[count] = self.fields.len();
             self.fields.push(key);
             let value = whitespace(rest).strip_prefix(':')?;
-            tail = whitespace(self.value(value, depth + 1)?);
+            tail = if STRINGS_ONLY {
+                let (text, rest) = string(whitespace(value))?;
+                self.fields.push(text);
+                whitespace(rest)
+            } else {
+                whitespace(self.value(value, depth + 1)?)
+            };
             if let Some(rest) = tail.strip_prefix('}') {
                 return Some(rest);
             }
@@ -150,6 +168,24 @@ impl<'a> Document<'a> {
         }
         None
     }
+}
+
+/// Exclusive to dispatch. Unlike the flattened scan view, these key/value
+/// pairs can reconstruct the original object without losing JSON types.
+pub(crate) fn string_object(input: &str) -> Option<Vec<Cow<'_, str>>> {
+    let input = whitespace(input).strip_prefix('{')?;
+    // Skip a potentially long first string when a final non-string value
+    // already guarantees that we need the general decoder.
+    let last = input.trim_end().strip_suffix('}')?.trim_end();
+    if !last.is_empty() && !last.ends_with('"') {
+        return None;
+    }
+    let mut doc = Document {
+        fields: Vec::new(),
+        nodes: 0,
+    };
+    let rest = doc.object::<true>(whitespace(input), 0)?;
+    whitespace(rest).is_empty().then_some(doc.fields)
 }
 
 pub(crate) fn fields(input: &str) -> Option<Vec<Cow<'_, str>>> {
@@ -176,6 +212,51 @@ pub(crate) fn result_fields(input: &str) -> Option<Vec<Cow<'_, str>>> {
 #[cfg(test)]
 mod tests {
     use super::{fields, result_fields};
+
+    #[test]
+    fn padded_json_only_skips_json_whitespace() {
+        for n in [0, 1, 31, 32, 33, 65535, 1048576] {
+            for c in [" ", "\t", "\n", "\r"] {
+                let pad = c.repeat(n);
+                let text = format!("{pad}\n\t{{\"k\":\"한\"}}{pad}");
+                assert_eq!(result_fields(&text).unwrap(), ["k", "한"]);
+                for other in ["\u{00a0}", "\u{000c}", "\u{2003}"] {
+                    assert!(result_fields(&format!("{pad}{other}{{}}")).is_none());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn dispatch_preserves_string_pairs_or_defers_the_whole_object() {
+        use super::string_object;
+        assert_eq!(string_object(" { } \n"), Some(vec![]));
+        assert_eq!(
+            string_object(r#"{"\u0061":"\ud83d\ude00","":"false","b":"\u0000"}"#).unwrap(),
+            ["a", "😀", "", "false", "b", "\0"]
+        );
+        for value in ["1", "false", "true", "null", "{}", "[]", r#"["x","y"]"#] {
+            let s = format!(r#"{{"a":{value},"b":"ok"}}"#);
+            assert!(string_object(&s).is_none());
+        }
+        for bad in [
+            r#"{"a":"one","\u0061":"two"}"#,
+            r#"{"x":"\ud800"}"#,
+            r#"{"k":"bad\q"}"#,
+            r#"{"a":"b",}"#,
+            r#"[] "#,
+            r#"{}{}"#,
+            "{\"a\":\"\n\"}",
+            "{}\u{a0}",
+        ] {
+            assert!(string_object(bad).is_none(), "{bad:?}");
+        }
+        for count in [16, 17] {
+            let items: Vec<_> = (0..count).map(|n| format!(r#""{n}":"ok""#)).collect();
+            let body = format!("{{{}}}", items.join(","));
+            assert_eq!(string_object(&body).is_some(), count == 16);
+        }
+    }
 
     #[test]
     fn canonical_integer_fields_only() {
