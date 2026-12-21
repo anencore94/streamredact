@@ -337,6 +337,43 @@ pub(crate) struct ToolObject<'a> {
     pub values: Vec<Scalar<'a>>,
 }
 
+pub(crate) fn embedded(text: &str) -> bool {
+    whitespace(text).trim_start().starts_with(['{', '[', '"'])
+}
+
+// A cost hint, never a validation shortcut. A wide character outside
+// both samples takes the original Python path with every field checked.
+pub(crate) fn wide_sample(text: &str) -> bool {
+    const WINDOW: usize = 4096;
+    let bytes = text.as_bytes();
+    !bytes[..bytes.len().min(WINDOW)].is_ascii()
+        || !bytes[bytes.len().saturating_sub(WINDOW)..].is_ascii()
+}
+
+impl ToolObject<'_> {
+    // Only an owned value can contain decoded non-ASCII on the ASCII
+    // input path. Plain borrowed spans don't need an extra linear scan.
+    pub(crate) fn prefers_native_check(&self) -> bool {
+        self.values.iter().any(|value| match value {
+            Scalar::Text(Cow::Owned(s)) => wide_sample(s),
+            Scalar::Object(child) => child.prefers_native_check(),
+            _ => false,
+        })
+    }
+
+    pub(crate) fn blocked(&self, policy: &streamredact::Policy) -> bool {
+        let hit = |s: &str| policy.first_match(s.as_bytes()).is_some();
+        self.keys.iter().zip(&self.values).any(|(key, value)| {
+            hit(key)
+                || match value {
+                    Scalar::Text(s) => hit(s),
+                    Scalar::Object(child) => child.blocked(policy),
+                    _ => false,
+                }
+        })
+    }
+}
+
 pub(crate) fn scalar_object(input: &str) -> Option<ToolObject<'_>> {
     let input = whitespace(input).strip_prefix('{')?;
     // Skip decoding an earlier large string if the final value already
@@ -426,6 +463,26 @@ pub(crate) fn result_fields(input: &str) -> Option<Vec<Cow<'_, str>>> {
 #[cfg(test)]
 mod tests {
     use super::{fields, result_fields};
+
+    #[test]
+    fn native_text_checks_use_decoded_keys_and_values_in_each_scope() {
+        let policy = streamredact::Policy::compile(&[r"DEMO-[0-9]{6}"], &[]).unwrap();
+        for (tail, denied) in [
+            (r#"{"DEMO-12345\u0036":null}"#, true),
+            (r#"{"value":"DEMO-12345\u0036"}"#, true),
+            (r#"{"value":"DEMO-12345\u0058"}"#, false),
+            (r#"{"a":"DEMO-123","b":"456"}"#, false),
+        ] {
+            let raw = format!(r#"{{"meta":{{"text":"\uD83D\uDE00"}},"object":{tail}}}"#);
+            let object = super::scalar_object(&raw).unwrap();
+            assert!(object.prefers_native_check());
+            assert_eq!(object.blocked(&policy), denied);
+        }
+        assert!(super::embedded(" \t\u{2003}[\"x\"]"));
+        assert!(super::embedded("\n  {"));
+        assert!(super::embedded("\""));
+        assert!(!super::embedded("x{"));
+    }
 
     #[test]
     fn provisional_scan_requires_a_stable_decoded_hit() {

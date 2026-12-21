@@ -7,6 +7,7 @@ import csv
 import json
 import math
 import os
+import random
 import resource
 import statistics
 import sys
@@ -20,7 +21,32 @@ RESULT = CallToolResult(content=[TextContent(type="text", text="ok")])
 SAMPLES = 200
 
 
+def irregular_fixture(size, kind):
+    # Vary escape spellings and field lengths. Repeat only the first few
+    # complete records in the "transition" case, then switch to irregular data.
+    rng = random.Random(591)
+    denied = kind.endswith("-deny")
+    tag = r"DEMO-12345\u0036" if denied else r"DEMO-12345\u0058"
+    prefix = '{"note":"'
+    if kind.startswith("transition"):
+        prefix += r"entry\u0020public|" * 512
+    suffix = '","options":{"tag":"' + tag + '","weight":-3.125E-2,"active":true}}'
+    width = size - len(prefix) - len(suffix)
+    pieces = []
+    escapes = (r'\t', r'\n', r'\u0020', r'\u0058', r'\uD83D\uDE00', r'\uD55C', r'\"', r'\\')
+    while width >= 100:
+        text = f"r{rng.randrange(8000)}" + "x" * rng.randrange(36) + rng.choice(escapes) + "|"
+        pieces.append(text)
+        width -= len(text)
+    raw = prefix + "".join(pieces) + (" " * width) + suffix
+    if len(raw.encode()) != size:
+        raise AssertionError("wrong fixture size")
+    return raw, denied
+
+
 def fixture(size, kind):
+    if kind.startswith(("varied", "transition")):
+        return irregular_fixture(size, kind)
     unit = {"escapes": r"\u0078", "newlines": r"\n", "unicode": "한"}.get(kind, "x")
     suffix = {"late": r"DEMO-12345\u0036", "early": "DEMO-123456", "dense": r"DEMO-12345\u0036 ",
               "nested": r'{\"id\":\"DEMO-12345\\u0036\"}'}.get(kind, "DEMO-12345X")
@@ -170,6 +196,7 @@ if __name__ == "__main__":
     os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] = "True"
     os.environ["LITELLM_TELEMETRY"] = "False"
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--irregular", action="store_true", help="variable escapes at 16 KiB, 2 MiB and 4 MiB")
     parser.add_argument("--scalars", action="store_true", help="include mixed scalar and fallback cases")
     parser.add_argument("--prefix", action="store_true", help="include escaped prefix hits and near misses")
     parser.add_argument("--decoder", choices=("installed", "orjson"), default="installed",
@@ -190,6 +217,12 @@ if __name__ == "__main__":
         cases += ("flags", "flags-late", "float", "nested-last")
     if args.prefix:
         cases += ("dense-miss", "one-escaped")
+    sizes = (256, 1 << 20)
+    if args.irregular:
+        if args.scalars or args.prefix or args.responses or args.messages:
+            parser.error("--irregular is a standalone Chat workload")
+        cases = ("varied", "varied-deny", "transition", "transition-deny")
+        sizes = (16384, 2 << 20, 4 << 20)
     guard = LiteLLMTools([r"DEMO-[0-9]{6}"])
     writer = csv.writer(sys.stdout, lineterminator="\n")
     extra = ["selection", "output_items"] if args.responses else []
@@ -222,6 +255,7 @@ if __name__ == "__main__":
             import orjson
             from streamredact_adapter import litellm_mcp
 
+            stack.enter_context(patch.object(litellm_mcp, "_inspect_object", lambda *_: None, create=True))
             stack.enter_context(patch.object(litellm_mcp, "_tool_scalar_object", orjson.loads))
             stack.enter_context(patch.object(litellm_mcp, "_load_json", orjson.loads))
         counts = (1, 32) if args.responses else (1,)
@@ -231,7 +265,7 @@ if __name__ == "__main__":
             prefix = [args.responses, count] if args.responses else []
             if args.messages:
                 prefix = [count] if args.messages == "stream" else [args.messages]
-            for size in (256, 1 << 20):
+            for size in sizes:
                 for kind in cases:
                     for workers in (1, 4):
                         writer.writerow(prefix + run(guard, size, kind, workers, args.responses, count, args.messages))

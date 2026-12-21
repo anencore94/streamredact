@@ -7,11 +7,14 @@ use pyo3::{
     exceptions::{PyRuntimeError, PyUnicodeDecodeError, PyValueError},
     marker::Ungil,
     prelude::*,
-    types::{PyBytes, PyBytesMethods, PyDict, PyDictMethods, PyFloat, PyString},
+    types::{
+        PyBytes, PyBytesMethods, PyDict, PyDictMethods, PyFloat, PyList, PyListMethods, PyString,
+    },
 };
 use std::sync::Arc;
 use streamredact::{CodeIndex as NativeIndex, CodeScan, Hit, Policy, Scan};
 
+type CheckedArgs<'py> = (Bound<'py, PyDict>, Option<Bound<'py, PyList>>);
 type HitTuple = (usize, usize, usize);
 
 // Releasing and reacquiring the GIL dominates tiny fields with competing
@@ -167,6 +170,30 @@ impl Scanner {
             self.0.first_match(text.as_bytes()).is_some()
                 || (probe && tool_arguments::blocked_prefix(&self.0, text))
         })
+    }
+
+    /// Keep decoded text in Rust until a full, bounded parse and policy
+    /// check succeed. Return fields needing Python semantics separately.
+    fn _inspect_tool_object<'py>(
+        &self,
+        py: Python<'py>,
+        raw: &str,
+    ) -> PyResult<Option<CheckedArgs<'py>>> {
+        let fields = inspect_field(py, raw.len(), || {
+            let Some(object) = tool_arguments::scalar_object(raw) else {
+                return Ok(None);
+            };
+            let wide = object.prefers_native_check();
+            if wide && object.blocked(&self.0) {
+                return Err(PyValueError::new_err("restricted field"));
+            }
+            Ok(Some((object, wide)))
+        })?;
+        let Some((object, wide)) = fields else {
+            return Ok(None);
+        };
+        let pending = wide.then(|| PyList::empty(py));
+        Ok(tool_dict(py, object, pending.as_ref())?.map(|dict| (dict, pending)))
     }
 
     fn _first_text(&self, py: Python<'_>, text: &str) -> Option<HitTuple> {
@@ -547,29 +574,81 @@ fn _tool_scalar_object<'py>(py: Python<'py>, text: &str) -> PyResult<Option<Boun
     let Some(fields) = inspect_field(py, text.len(), || tool_arguments::scalar_object(text)) else {
         return Ok(None);
     };
-    tool_dict(py, fields)
+    tool_dict(py, fields, None)
+}
+
+const TOOL_CHUNK: usize = 256 * 1024;
+
+// CPython may widen and then resize an entire UTF-8 input when it
+// encounters non-BMP text. Bound the intermediate allocations, then
+// let str.join allocate the final Unicode representation at exact size.
+fn tool_text<'py>(
+    py: Python<'py>,
+    value: std::borrow::Cow<'_, str>,
+    pending: Option<&Bound<'py, PyList>>,
+) -> PyResult<Bound<'py, PyString>> {
+    let text = value.as_ref();
+    let result = if text.len() > TOOL_CHUNK
+        && matches!(value, std::borrow::Cow::Owned(_))
+        && tool_arguments::wide_sample(text)
+    {
+        wide_text(py, text)?
+    } else {
+        PyString::from_bytes(py, text.as_bytes())?
+    };
+    if let Some(extra) = pending.filter(|_| tool_arguments::embedded(text)) {
+        extra.append(&result)?;
+    }
+    Ok(result)
+}
+
+fn wide_text<'py>(py: Python<'py>, mut text: &str) -> PyResult<Bound<'py, PyString>> {
+    let parts = PyList::empty(py);
+    while text.len() > TOOL_CHUNK {
+        let mut end = TOOL_CHUNK;
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        parts.append(PyString::from_bytes(py, &text.as_bytes()[..end])?)?;
+        text = &text[end..];
+    }
+    parts.append(PyString::from_bytes(py, text.as_bytes())?)?;
+    Ok(PyString::new(py, "")
+        .call_method1("join", (parts,))?
+        .cast_into()?)
 }
 
 fn tool_dict<'py>(
     py: Python<'py>,
     fields: tool_arguments::ToolObject<'_>,
+    pending: Option<&Bound<'py, PyList>>,
 ) -> PyResult<Option<Bound<'py, PyDict>>> {
     let result = PyDict::new(py);
     use tool_arguments::Scalar;
     for (key, value) in fields.keys.into_iter().zip(fields.values) {
-        let key = key.as_ref();
+        // Keep exactly one Python copy of an embedded field, even when
+        // the second-level JSON check has to run on the Python side.
+        let key = tool_text(py, key, pending)?;
         match value {
-            Scalar::Text(text) => result.set_item(key, text.as_ref())?,
-            Scalar::Int(number) => result.set_item(key, number)?,
+            Scalar::Text(s) => result.set_item(key, tool_text(py, s, pending)?)?,
+            Scalar::Int(number) => {
+                if let Some(extra) = pending {
+                    extra.append(number)?;
+                }
+                result.set_item(key, number)?;
+            }
             Scalar::Decimal(token) => {
                 let number = py.get_type::<PyFloat>().call1((token,))?;
                 if !number.extract::<f64>()?.is_finite() {
                     return Ok(None);
                 }
+                if let Some(extra) = pending {
+                    extra.append(&number)?;
+                }
                 result.set_item(key, number)?;
             }
             Scalar::Object(child) => {
-                let Some(nested) = tool_dict(py, *child)? else {
+                let Some(nested) = tool_dict(py, *child, pending)? else {
                     return Ok(None);
                 };
                 result.set_item(key, nested)?;

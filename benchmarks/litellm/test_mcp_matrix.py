@@ -14,6 +14,17 @@ class TestMatrix(unittest.TestCase):
                 left, right = (matrix.read(matrix.HERE / f"{name}.csv", 200) for name in (a, b))
                 self.assertEqual(left.keys(), right.keys())
 
+    def test_unicode_comparisons(self):
+        for order in ("forward", "reverse"):
+            for suite, workload, samples in (("irregular", "irregular-installed", 128),
+                                             ("regular", "prefix-after-installed", 200)):
+                with self.subTest(order=order, suite=suite):
+                    folder = matrix.HERE / "unicode-tools" / order
+                    keys = [matrix.read(folder / f"{suite}-{engine}.csv", samples, workload=workload).keys()
+                            for engine in ("before", "after", "orjson")]
+                    self.assertEqual(keys[0], keys[1])
+                    self.assertEqual(keys[1], keys[2])
+
     def test_corruption(self):
         source = matrix.HERE / "response-direct.csv"
         with source.open(newline="") as file:
