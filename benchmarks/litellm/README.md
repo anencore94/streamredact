@@ -594,7 +594,7 @@ python -I benchmarks/litellm/mcp_matrix.py --run dist/mcp-smoke --smoke
 python -I benchmarks/litellm/mcp_matrix.py --run dist/mcp-full
 ```
 
-The checkout Python job runs 492 rows in eight fresh processes, including
+The checkout Python job runs 540 rows in ten fresh processes, including
 72 streamed Messages rows without a live baseline. The archived report
 also compares these with the previous wheel. Each row has 16 timed calls
 in smoke mode or 200 in full mode after warmup. The synthetic sink checks
@@ -709,3 +709,62 @@ An additional 36,000 calls in reverse order
 the previous wheel and 31 versus orjson. Four-worker clean throughput was
 within 1% of the previous wheel. The 1 MiB near miss still improved from
 626 to 187 µs at one worker and 842 to 428 µs at four (p50).
+
+## Irregular Unicode tool arguments
+
+A tool sends variable-length log records with JSON escapes for tabs, quotes,
+Korean text and surrogate pairs. A nested field at the end decides whether
+the call can proceed. Half the cases start with a repeated plain record.
+The installed guard used to construct a Python string and encode it as UTF-8
+again to scan the decoded text. It can now scan the decoded keys and values
+in Rust before allocating the Python object. For long Unicode fields it
+decodes bounded pieces at UTF-8 boundaries and joins them once, reducing
+large temporary allocations when Python widens the string.
+
+The raw check still runs. A bounded sample on decoded strings only selects
+the execution path. Unselected fields still receive the original checks.
+Numeric spellings, the function name and embedded JSON remain subject to
+Python checks. Audit mode preserves first-hit ordering. See the
+[SDK tests](../../integration/optional/test_litellm_clients.py).
+
+Run each command in a fresh process on Apple M2 with Python 3.12.11,
+LiteLLM 1.115.0.dev1 and orjson 3.13.0. Use the current harness with each
+installed wheel. The baseline is e139902. For the orjson arm use the new
+wheel and add `--decoder orjson` to both commands. This bypasses the
+native decode-and-check path, applies the same policy to valid synthetic
+objects and does not test duplicate-key rejection by orjson.
+
+```sh
+python -I benchmarks/litellm/mcp_arguments.py --irregular --samples 128
+python -I benchmarks/litellm/mcp_arguments.py --scalars --prefix
+python -Es benchmarks/litellm/test_mcp_matrix.py
+```
+
+Each comparison uses the median of 24 per-condition ratios across 16 KiB,
+2 MiB and 4 MiB inputs with one or four workers. Calls end at an in-memory
+MCP sink. They exclude network time. Higher throughput is better. Lower
+p99 and thread CPU time per call are better.
+
+| Order | Control | Throughput wins | Throughput ratio | p99 ratio | CPU ratio |
+| --- | --- | ---: | ---: | ---: | ---: |
+| [Candidate first](unicode-tools/forward/irregular-after.csv) | [Previous](unicode-tools/forward/irregular-before.csv) | 24/24 | 2.06× | 0.49× | 0.58× |
+| Candidate first | [orjson](unicode-tools/forward/irregular-orjson.csv) | 24/24 | 2.14× | 0.48× | 0.64× |
+| [Candidate last](unicode-tools/reverse/irregular-after.csv) | [Previous](unicode-tools/reverse/irregular-before.csv) | 24/24 | 2.08× | 0.43× | 0.58× |
+| Candidate last | [orjson](unicode-tools/reverse/irregular-orjson.csv) | 24/24 | 2.15× | 0.41× | 0.65× |
+
+In the first order, 2 MiB varied single-worker p50 fell from 5.02 to
+3.22 ms. Four-worker 4 MiB varied denial p50 fell from 25.05 to 5.68 ms.
+Peak RSS is cumulative within each CSV. The median RSS ratio against the
+previous wheel was 0.62 then 0.55. The reverse run had two p99 increases
+above 5% versus the previous wheel despite throughput gains.
+
+The original 60 cases showed a much smaller effect. Median throughput was
+0.993× then 0.988× versus the previous wheel. One case lost over 5% in the
+[forward run](unicode-tools/forward/regular-after.csv) and five in the
+[reverse run](unicode-tools/reverse/regular-after.csv). No such loss repeated
+in both orders. Compare the [forward baseline](unicode-tools/forward/regular-before.csv),
+[reverse baseline](unicode-tools/reverse/regular-before.csv), [forward orjson](unicode-tools/forward/regular-orjson.csv)
+and [reverse orjson](unicode-tools/reverse/regular-orjson.csv) before
+extrapolating to a different workload. All 90,432 timed decisions across
+the original and irregular workloads matched the fixtures. Every denied
+request produced zero tool executions.

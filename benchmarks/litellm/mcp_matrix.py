@@ -16,13 +16,15 @@ PAIRS = (
 )
 BASE = "clean late escapes newlines dense nested integer unicode early"
 MIXED = BASE + " flags flags-late float nested-last"
-DENIED = set("early late dense nested flags-late one-escaped".split())
+DENIED = set("early late dense nested flags-late one-escaped varied-deny transition-deny".split())
 
 
 def config(name):
     family, mode = name.rsplit("-", 1)
     if family == "prefix-after":
         return ["--scalars", "--prefix", "--decoder", mode], MIXED + " dense-miss one-escaped", {}, {}
+    if family == "irregular":
+        return ["--irregular", "--decoder", mode], "varied varied-deny transition transition-deny", {}, {}
     if family == "response":
         return ["--responses", mode], BASE, {"selection": mode}, {"output_items": ("1", "32")}
     if family == "messages":
@@ -32,10 +34,11 @@ def config(name):
     raise ValueError(name)
 
 
-def read(path, samples):
-    _, cases, labels, variants = config(path.stem)
+def read(path, samples, *, workload=None):
+    args, cases, labels, variants = config(workload or path.stem)
     axis, values = next(iter(variants.items()), ("", ("",)))
-    expected = {(size, case, workers, variant) for size in ("256", "1048576")
+    sizes = ("16384", "2097152", "4194304") if "--irregular" in args else ("256", "1048576")
+    expected = {(size, case, workers, variant) for size in sizes
                 for case in cases.split() for workers in ("1", "4") for variant in values}
     rows = {}
     metrics_columns = ["p50_us", "p95_us", "p99_us", "cpu_us", "calls_s", "cumulative_rss_mib"]
@@ -82,6 +85,7 @@ def main():
     folder = args.run or HERE
     pairs = list(PAIRS)
     if args.run:
+        pairs.append(("Irregular Unicode vs orjson", "irregular-orjson", "irregular-installed"))
         folder.mkdir(parents=True)
         names = dict.fromkeys([name for _, a, b in pairs for name in (a, b)] + ["stream-after"])
         for name in names:

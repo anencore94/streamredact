@@ -223,6 +223,11 @@ async def guarded_turn(session, model_turn):
   input use the strict Python decoder. Both paths preserve key
   order and JSON types. The string `"false"` stays distinct from the
   boolean `false`.
+  For large escaped Unicode arguments, the standard policy can check
+  decoded keys and string values in Rust before constructing Python strings.
+  A bounded sample selects this optimization. A sample miss still checks
+  the full object. Python checks the name, numbers and embedded JSON before
+  dispatch. Custom transforms and audit mode keep the original check order.
 - **Return** masks text blocks, structured content and metadata. It checks
   the space-joined view by default. Match the host's actual separator with
   `text_block_separator`. A tool error, unsupported content or residual match

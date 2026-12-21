@@ -2,8 +2,20 @@
 
 from streamredact_native.streamredact_native import _tool_scalar_object
 
-from .agent import _audit_context, _load_json
+from .agent import AgentPolicy, Scanner, _audit_context, _load_json
 from .interceptors import ToolPolicy
+
+
+def _inspect_object(tools, raw):
+    # The native check handles plain text only. Keep custom checks,
+    # transforms and first-hit audit ordering on the original path.
+    policy = tools.policy
+    if (type(tools) is ToolPolicy and type(policy) is AgentPolicy and type(policy.scanner) is Scanner
+            and "check" not in vars(tools) and "inspect_tool_result" not in vars(policy)
+            and not policy.normalize and policy.code_index is None and policy.rename_index is None
+            and _audit_context.get() is None):
+        return policy.scanner._inspect_tool_object(raw)
+    return None
 
 
 def _field(item, key):
@@ -180,12 +192,19 @@ class LiteLLMTools:
             probe = len(raw) >= 256 * 1024 and raw.isascii() and _audit_context.get() is None
             if self.tools.policy.scanner._blocked_tool_input(raw, probe):
                 raise ValueError
-            arguments = _tool_scalar_object(raw) if raw.isascii() else None
+            arguments = pending = None
+            if raw.isascii():
+                if len(raw) < 8192:
+                    arguments = _tool_scalar_object(raw)
+                else:
+                    inspected = _inspect_object(self.tools, raw)
+                    if inspected is not None:
+                        arguments, pending = inspected
             if arguments is None:
                 arguments = _load_json(raw)
             if not isinstance(arguments, dict):
                 raise ValueError
-            self.tools.check([name, arguments])
+            self.tools.check([name, arguments if pending is None else pending])
         except Exception:
             raise PermissionError("Tool request denied") from None
 

@@ -137,6 +137,80 @@ class MCPDiscovery(unittest.IsolatedAsyncioTestCase):
             await dispatch(json.dumps({"k": embedded}))
         self.assertEqual(len(calls), before)
 
+    async def test_wide_tool_input_preserves_checked_fields(self):
+        from mcp.types import CallToolResult, TextContent
+        from streamredact_adapter.agent import _audit_context
+        from streamredact_adapter.litellm_mcp import LiteLLMTools
+
+        calls = []
+
+        class Session:
+            async def call_tool(self, name, arguments):
+                calls.append(arguments)
+                return CallToolResult(content=[TextContent(type="text", text="ok")])
+
+        guard = LiteLLMTools([r"DEMO-[0-9]{6}", r"1234\.5", "restricted-name"])
+
+        async def send(raw, name="read"):
+            return await guard.call_openai_tool(Session(), {
+                "type": "function", "function": {"name": name, "arguments": raw},
+            })
+
+        # Every possible interior cut of a multibyte UTF-8 scalar, multiple
+        # chunks and NUL. Compare both key order and values with json.loads.
+        for ch in ("é", "한", "🙂"):
+            for cut in range(1, len(ch.encode())):
+                text = "x" * ((256 << 10) - cut) + ch + "z" * (256 << 10) + ch + "\0"
+                raw = json.dumps({"note": text, "meta": {"x": -0.0, "ok": True}})
+                await send(raw)
+                self.assertEqual(json.dumps(calls[-1]), raw)
+
+        prefix = r'{"note":"' + r"r\uD83D\uDE00\t\uD55C|" * 2048
+        clean = prefix + r'","meta":{"x":-0.0,"id":"near"}}'
+        decoded, pending = guard.tools.policy.scanner._inspect_tool_object(clean)
+        self.assertEqual(decoded, json.loads(clean))
+        self.assertEqual(pending, [-0.0])
+        await send(clean)
+        self.assertEqual(calls[-1], decoded)
+        before = len(calls)
+        for tail in (
+            r'DEMO-12345\u0036"}', r'","meta":{"DEMO-12345\u0036":true}}',
+            r'","v":"{\"id\":\"DEMO-12345\\u0036\"}"}',
+            r'","{\"id\":\"DEMO-12345\\u0036\"}":0}',
+            r'","n":1.2345e3}', r'","n":1e500}', r'","m":{"v":0,"\u0076":1}}',
+            r'","a":["DEMO-12345\u0036"]}', r'\uD800"}', r'\q"}',
+        ):
+            with self.assertRaisesRegex(PermissionError, "^Tool request denied$"):
+                await send(prefix + tail)
+        with self.assertRaises(PermissionError):
+            await send(clean, "restricted-name")
+        token = _audit_context.set({})
+        try:
+            with self.assertRaises(PermissionError):
+                await send(prefix + r'DEMO-12345\u0036"}', "restricted-name")
+            self.assertEqual(_audit_context.get()["rule_id"], "rule/2")
+        finally:
+            _audit_context.reset(token)
+        # Wide text outside both samples still takes the complete policy path.
+        pad = "x" * 5000
+        middle = '{"note":"' + pad + r'\uD83D\uDE00' + pad + r'","tag":"DEMO-12345\u0036"}'
+        with self.assertRaises(PermissionError):
+            await send(middle)
+
+        def custom_check(value):
+            if value[1] == decoded:
+                raise ValueError("custom check")
+
+        guard.tools.check = custom_check
+        with self.assertRaises(PermissionError):
+            await send(clean)
+        # The comparison view removes punctuation as well as folding width.
+        guard = LiteLLMTools([r"DEMO[0-9]{6}"])
+        guard.tools.policy.normalize = True
+        with self.assertRaises(PermissionError):
+            await send(prefix + r'","id":"\uff24EMO-123456"}')
+        self.assertEqual(len(calls), before)
+
     async def test_provisional_escaped_argument_and_audit_order(self):
         from mcp.types import CallToolResult, TextContent
         from streamredact_adapter.agent import _audit_context
@@ -427,6 +501,7 @@ class Clients(unittest.TestCase):
                     catalog = await tools.load_mcp_tools(session)
                     self.assertEqual([item["function"]["name"] for item in catalog], ["lookup"])
                     before = self.provider.snapshot(), list(posts)
+                    wide = r'{"path":"' + r"item\uD83D\uDE00|" * 65536
                     records = r"DEMO-12345\u0058 " * 65536
                     prefix = '{"path":"' + records
                     # A clean 1 MiB prefix cannot authorize its suffix. Check
@@ -435,6 +510,9 @@ class Clients(unittest.TestCase):
                     with self.assertRaisesRegex(PermissionError, "^Tool request denied$"):
                         await numeric.call_openai_tool(session, call(prefix + '","config":{"n":1.2345e3}}'))
                     for raw in (
+                        wide + r'","meta":{"v":"DEMO-12345\u0036"}}',
+                        wide + r'","meta":{"v":1,"\u0076":2}}',
+                        wide + r'\uD800"}',
                         prefix + r'DEMO-12345\u0036"}',
                         prefix + r'\q"}',
                         prefix + r'","config":{"id":"DEMO-12345\u0036"}}',
