@@ -103,3 +103,59 @@ unsafe extern "C" fn sdlp_v1_json(
         Err(_) => fail(2),
     }
 }
+
+/// Replace matches in one already decoded field. Input stays borrowed only
+/// for this call. The bridge copies output into a private, bounded Go buffer.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn sdlp_v1_mask_text(
+    worker: *const Worker,
+    ptr: *const u8,
+    len: usize,
+    handle: usize,
+    cb: Callback,
+) -> Report {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        if len > super::MAX_FIELD || (len > 0 && ptr.is_null()) {
+            return None;
+        }
+        // SAFETY: Go lends an exclusive clone and immutable string data.
+        let worker = unsafe { worker.as_ref() }?;
+        if worker.rules.exact.is_some() || worker.rules.renamed.is_some() {
+            return None;
+        }
+        let input = if len == 0 {
+            &[][..]
+        } else {
+            unsafe { slice::from_raw_parts(ptr, len) }
+        };
+        let policy = &worker.rules.patterns;
+        if policy.first_match(input).is_none() {
+            return Some(0);
+        }
+        let mut stream = policy.replacer_shared(b"[REDACTED]");
+        let mut sink = BufWriter::with_capacity(CAP, Bridge(handle, cb));
+        let count = stream
+            .push(input, &mut sink)
+            .and_then(|()| stream.finish(&mut sink))
+            .and_then(|n| sink.flush().map(|()| n));
+        let _ = sink.into_parts();
+        count.ok().filter(|n| *n > 0)
+    }));
+    match result {
+        Ok(Some(replacements)) => Report {
+            status: 0,
+            fields: 1,
+            replacements,
+        },
+        Ok(None) => Report {
+            status: 1,
+            fields: 0,
+            replacements: 0,
+        },
+        Err(_) => Report {
+            status: 2,
+            fields: 0,
+            replacements: 0,
+        },
+    }
+}

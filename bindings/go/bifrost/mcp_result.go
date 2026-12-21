@@ -142,6 +142,25 @@ func (p *resultGuard) cleanText(ctx *schemas.BifrostContext, text string) (strin
 	if len(raw) > 0 && (raw[0] == '{' || raw[0] == '[') && json.Valid(raw) {
 		return "", false
 	}
+	// Preserve the existing encoded size and replacement limits on very
+	// large fields. Below this bound even worst-case JSON escaping fits.
+	if len(text) > (dlp.MaxFieldBytes-2)/6 {
+		return p.maskLargeText(ctx, text)
+	}
+	clean, count, err := p.Engine.MaskText(ctx, text)
+	if err != nil || count == 0 {
+		return "", false
+	}
+	if len(clean) > (dlp.MaxFieldBytes-2)/6 {
+		return p.maskLargeText(ctx, text)
+	}
+	if p.inspectText(ctx, clean) != nil {
+		return "", false
+	}
+	return clean, true
+}
+
+func (p *resultGuard) maskLargeText(ctx *schemas.BifrostContext, text string) (string, bool) {
 	doc, err := json.Marshal(text)
 	if err != nil || len(doc) > dlp.MaxFieldBytes {
 		return "", false

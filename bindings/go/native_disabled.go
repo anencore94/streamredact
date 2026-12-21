@@ -16,3 +16,7 @@ func NewNative(context.Context, []byte, int) (*Engine, error) {
 func (*Engine) redactNativeJSON(context.Context, io.Reader, io.Writer, JSONOptions) (JSONReport, error) {
 	return JSONReport{}, ErrUnavailable
 }
+
+func (*Engine) MaskText(context.Context, string) (string, uint64, error) {
+	return "", 0, ErrUnavailable
+}

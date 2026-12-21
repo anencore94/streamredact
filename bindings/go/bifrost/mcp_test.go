@@ -3,15 +3,18 @@ package bifrostdlp
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	dlp "github.com/anencore94/streamredact/bindings/go"
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
 	bifrost "github.com/maximhq/bifrost/core"
@@ -189,5 +192,51 @@ func TestMCPResultProjection(t *testing.T) {
 	chat.Content = &schemas.ChatMessageContent{ContentBlocks: []schemas.ChatContentBlock{{Type: schemas.ChatContentBlockTypeText, Text: schemas.Ptr("ok")}}}
 	if out, stop, _ := guard.PostMCPHook(ctx, r, nil); out != nil || stop == nil {
 		t.Fatal("non-string result released")
+	}
+}
+
+// BenchmarkMCPText covers a single decoded plain field and rechecks the
+// marker output. Transport and the rest of the SDK envelope are excluded.
+func BenchmarkMCPText(b *testing.B) {
+	if os.Getenv("STREAMREDACT_TEST_BACKEND") != "native" {
+		b.Skip("requires native masking")
+	}
+	ctx := schemas.NewBifrostContext(context.Background(), time.Time{})
+	e, err := dlp.NewNative(ctx, []byte(`{"dlp_patterns":["DEMO-[0-9]{6}"]}`), 1)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer e.Close()
+	policy := (&MCPGuard{Engine: e}).WithMaskedResults().(*resultGuard)
+	rx := regexp.MustCompile("(?i)DEMO-[0-9]{6}")
+	for _, size := range []int{256, 1 << 20} {
+		for _, count := range []int{0, 1, 16} {
+			blockSize := min(size, 1024)
+			block := strings.Repeat("DEMO-123456 ", count) + "DEMO-12345x "
+			text := strings.Repeat(block+strings.Repeat("x", blockSize-len(block)), size/blockSize)
+			want := strings.ReplaceAll(text, "DEMO-123456", "[REDACTED]")
+			for _, impl := range []string{"go_re", "native"} {
+				b.Run(fmt.Sprintf("%s/%d/%d", impl, size, count), func(b *testing.B) {
+					b.SetBytes(int64(size))
+					b.ReportAllocs()
+					for b.Loop() {
+						var got string
+						var ok bool
+						if impl == "native" {
+							got, ok = policy.cleanText(ctx, text)
+						} else {
+							got, ok = text, true
+							if rx.MatchString(text) {
+								got = rx.ReplaceAllLiteralString(text, "[REDACTED]")
+								ok = !rx.MatchString(got)
+							}
+						}
+						if !ok || got != want {
+							b.Fatal("unexpected output")
+						}
+					}
+				})
+			}
+		}
 	}
 }

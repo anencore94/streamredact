@@ -170,8 +170,10 @@ original SDK message is unchanged. Keep traces and logs separately protected.
 A protected call ID, tool error, unsupported output, inspection failure or
 remaining match returns a generic 403. Matched JSON objects and arrays
 inside text are denied, including matches visible only after decoding.
-Plain text is scanned directly. Native masking uses a JSON string buffer
-only after a match, with a 16 MiB limit on both encoded input and output.
+Plain text is scanned directly. The native [decoded field path](go-native.md#mask-decoded-text)
+avoids JSON quoting on ordinary hits. When the input or output could
+exceed 16 MiB after escaping, the hook keeps the JSON path to enforce
+that encoded limit.
 The [SDK test](../bindings/go/bifrost/mcp_test.go) checks each mode on
 both API routes. A response denial happens **after the tool ran**. Do not
 retry side-effecting calls on this error.
