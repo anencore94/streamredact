@@ -145,6 +145,37 @@ through. The LLM plugin separately checks requests to the model. Keep
 other plugins and routing trusted, and apply separate checks to other
 dispatch paths and logs.
 
+### Bifrost MCP text results
+
+When the caller consumes only text, replace the registration above with
+one of the following modes. Both keep the request guard active.
+
+```go
+guard := &bifrostdlp.MCPGuard{Engine: engine}
+cfg.MCPPlugins = append(cfg.MCPPlugins, guard.WithMaskedResults())
+```
+
+| Registration | Clean text | Matched plain text |
+| --- | --- | --- |
+| `guard.WithBlockedResults()` | Return text | Deny |
+| `guard.WithMaskedResults()` with native Rust | Return text | Replace with `[REDACTED]` and recheck |
+| `guard.WithMaskedResults()` with WASM | Return text | Deny |
+
+The post-hook inspects the rendered tool text that Bifrost passes to the
+SDK caller. It builds a fresh tool message with the call ID and text,
+dropping any attached raw MCP result, including structured content and
+metadata. Use this only when the caller can discard those fields. The
+original SDK message is unchanged. Keep traces and logs separately protected.
+
+A protected call ID, tool error, unsupported output, inspection failure or
+remaining match returns a generic 403. Matched JSON objects and arrays
+inside text are denied, including matches visible only after decoding.
+Plain text is scanned directly. Native masking uses a JSON string buffer
+only after a match, with a 16 MiB limit on both encoded input and output.
+The [SDK test](../bindings/go/bifrost/mcp_test.go) checks each mode on
+both API routes. A response denial happens **after the tool ran**. Do not
+retry side-effecting calls on this error.
+
 ## kagent Go model
 
 For custom kagent Go builds using the ADK v2 model interface, add the base replacement and the model module.
