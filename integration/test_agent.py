@@ -234,6 +234,21 @@ class NativeToolVerdictTests(unittest.TestCase):
                 self.assertIsNone(scanner._result_rules(result[:-1]))
             self.assertIsNone(_tool_string_fields(json.dumps(obj["rows"])))
 
+    def test_dense_unicode_fields(self):
+        from streamredact_native.streamredact_native import _tool_string_fields
+
+        scanner = Scanner(["DEMO-[0-9]{6}"])
+        for unit in (r"\u0000", r"\u0041", r"\ud55C\uAE00", r"\uD83d\uDe03", r"\u005c\n"):
+            for count in (31, 32, 33, 8192):
+                prefix = '{"result":"' + unit * count
+                for suffix, expected in [(r"DEMO-12345\u0036", [0]), (r"DEMO-12345\u0058", [])]:
+                    text = prefix + suffix + '"}'
+                    self.assertEqual(_tool_string_fields(text), ["result", json.loads(text)["result"]])
+                    self.assertEqual(scanner._result_rules(text), expected)
+                    self.assertEqual(scanner._tool_rules("read", text), expected)
+                for bad in (r"\u123", r"\u00g0", r"\uD800", r"\udfff", r"\uD800\u0020"):
+                    self.assertIsNone(_tool_string_fields(prefix + bad + '"}'))
+
     def test_dense_escape_fields_match_reference(self):
         from streamredact_native.streamredact_native import _tool_string_fields
 

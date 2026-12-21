@@ -30,7 +30,8 @@ def decision(engine, text):
 def fixtures(size):
     for case, unit in [
         ("plain", "x"), ("logs", r"log\trow\n"), ("unicode", r"\u0058"),
-        ("nested", "x"), ("blocks", "x"), ("numeric", "x"),
+        ("korean", r"\ud55C\uAE00"), ("surrogates", r"\ud83D\uDE03"),
+        ("mixed", r"row\t\u0041\n\u20aC"), ("nested", "x"), ("blocks", "x"), ("numeric", "x"),
     ]:
         header, tail = {
             "nested": ('{"ctx":{"note":"', '"}}'),

@@ -326,6 +326,8 @@ class ToolCases:
                     (False, r'{"note":"PROJECT-ORIO\u004e"}'),
                     (True, '{"log":"' + r"row\tdata\n" * 512 + r'PROJECT-ORIO\u0058"}'),
                     (False, '{"log":"' + r"row\tdata\n" * 512 + r'PROJECT-ORIO\u004e"}'),
+                    (True, '{"s":"' + r"\ud55C\uAE00\uD83D\uDE03" * 128 + r'PROJECT-ORIO\u0058"}'),
+                    (False, '{"s":"' + r"\ud55C\uAE00\uD83D\uDE03" * 128 + r'PROJECT-ORIO\u004e"}'),
                     (True, r'[{"text":"public"},{"text":"PROJECT-ORIO\u0058"}]'),
                     (False, r'[{"text":"public"},{"text":"PROJECT-ORIO\u004e"}]'),
                     (False, r'{"rows":[{"id":"public","\u0069d":"other"}]}'),

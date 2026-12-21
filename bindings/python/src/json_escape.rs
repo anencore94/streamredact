@@ -40,12 +40,7 @@ impl Escape {
                         high,
                     }
                 } else if let Some(high) = high {
-                    if !(0xdc00..=0xdfff).contains(&unit) {
-                        return Err(());
-                    }
-                    let scalar =
-                        0x10000 + ((u32::from(high) - 0xd800) << 10) + (u32::from(unit) - 0xdc00);
-                    decoded = Some(char::from_u32(scalar).ok_or(())?);
+                    decoded = Some(pair(high, unit).ok_or(())?);
                     Self::None
                 } else if (0xd800..=0xdbff).contains(&unit) {
                     Self::PairSlash(unit)
@@ -78,4 +73,102 @@ pub(super) fn short_escape(byte: u8) -> Option<char> {
     };
     let value = TABLE[byte as usize];
     (value != 0).then_some(char::from(value))
+}
+
+fn pair(high: u16, low: u16) -> Option<char> {
+    if !(0xdc00..=0xdfff).contains(&low) {
+        return None;
+    }
+    let scalar = 0x10000 + ((u32::from(high) - 0xd800) << 10) + (u32::from(low) - 0xdc00);
+    char::from_u32(scalar)
+}
+
+// Complete tool strings can validate all four digits together. The streaming
+// parser retains its incremental state across chunk boundaries.
+fn unit(bytes: &[u8]) -> Option<u16> {
+    const HEX: [u8; 256] = {
+        let mut table = [255; 256];
+        let mut i = 0;
+        while i < 10 {
+            table[b'0' as usize + i] = i as u8;
+            i += 1;
+        }
+        i = 0;
+        while i < 6 {
+            table[b'a' as usize + i] = 10 + i as u8;
+            table[b'A' as usize + i] = 10 + i as u8;
+            i += 1;
+        }
+        table
+    };
+    let [a, b, c, d, ..] = bytes else { return None };
+    let [a, b, c, d] = [*a, *b, *c, *d].map(|byte| HEX[byte as usize]);
+    if a | b | c | d > 15 {
+        return None;
+    }
+    Some(u16::from_be_bytes([a << 4 | b, c << 4 | d]))
+}
+
+/// Input starts just after the first JSON Unicode escape prefix.
+pub(super) fn unicode_escape(digits: &str) -> Option<(char, &str)> {
+    let high = unit(digits.as_bytes())?;
+    if (0xd800..=0xdbff).contains(&high) {
+        let rest = digits[4..].strip_prefix("\\u")?;
+        let low = unit(rest.as_bytes())?;
+        Some((pair(high, low)?, &rest[4..]))
+    } else {
+        Some((char::from_u32(u32::from(high))?, &digits[4..]))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Escape, unicode_escape};
+
+    fn incremental(digits: &str) -> Option<char> {
+        let mut state = Escape::AfterSlash;
+        state.advance(b'u').ok()?;
+        for byte in digits.bytes() {
+            if let Some(ch) = state.advance(byte).ok()? {
+                return Some(ch);
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn every_utf16_unit_agrees_with_streaming() {
+        for unit in 0..=u16::MAX {
+            let digits = format!("{unit:04X}끝");
+            let expected = char::from_u32(u32::from(unit));
+            assert_eq!(unicode_escape(&digits), expected.map(|ch| (ch, "끝")));
+            assert_eq!(incremental(&digits), expected);
+        }
+    }
+
+    #[test]
+    fn paired_and_invalid_escapes_agree_with_streaming() {
+        for high in 0xd800..=0xdbff {
+            for low in [0xdbff, 0xdc00, 0xdc01, 0xdfff, 0xe000] {
+                let digits = format!("{high:04x}\\u{low:04X}x");
+                assert_eq!(
+                    unicode_escape(&digits),
+                    incremental(&digits).map(|ch| (ch, "x"))
+                );
+            }
+        }
+        for invalid in [
+            "",
+            "123",
+            "x000",
+            "0G00",
+            "00:0",
+            "000/",
+            "0🙂",
+            "D800\\u0🙂",
+            "D800\\uD800",
+        ] {
+            assert!(unicode_escape(invalid).is_none());
+        }
+    }
 }
