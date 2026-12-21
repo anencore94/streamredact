@@ -19,8 +19,8 @@ INVOKE = Method("interceptor/invoke", Envelope, Envelope)
 class InterceptorExtension(Extension):
     identifier = "io.modelcontextprotocol/interceptors"
 
-    def __init__(self, patterns):
-        self._hooks = Interceptors(patterns)
+    def __init__(self, patterns, *, join_text_blocks=False):
+        self._hooks = Interceptors(patterns, join_text_blocks=join_text_blocks)
 
     def settings(self):
         return {"supportedEvents": ["tools/call"]}

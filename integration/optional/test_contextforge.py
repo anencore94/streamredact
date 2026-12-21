@@ -48,6 +48,17 @@ class Hooks(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(str(result.modified_payload.result).count("[REDACTED]"), 3)
         self.assertEqual(str(original).count("DEMO-"), 3)
 
+    async def test_joined_blocks_stop_release(self):
+        plugin = StreamRedactPlugin(PluginConfig(
+            name="joined", kind="streamredact_adapter.contextforge.StreamRedactPlugin",
+            hooks=["tool_post_invoke"],
+            config={"dlp_patterns": ["DEMO-[0-9]{6}"], "dlp_join_text_blocks": True}))
+        result = {"content": [{"type": "text", "text": t} for t in ("DEMO-12", "3456")]}
+        post = await plugin.tool_post_invoke(ToolPostInvokePayload(name="logs", result=result), self.context)
+        self.assertFalse(post.continue_processing)
+        self.assertIsNone(post.modified_payload)
+        self.assertNotIn("DEMO-", str(post))
+
     async def test_closed(self):
         for result in [{}, {"content": [{"type": "image"}]}, {"content": [], "DEMO-123456": 1}]:
             out = await self.plugin.tool_post_invoke(

@@ -16,10 +16,13 @@ _HOOKS = (
 class ToolPolicy:
     """Shared policy for decoded tool arguments and text-only MCP results."""
 
-    def __init__(self, patterns):
+    def __init__(self, patterns, *, join_text_blocks=False):
         if not isinstance(patterns, list) or not patterns or not all(
                 isinstance(p, str) and p for p in patterns):
             raise ValueError("configure nonempty dlp_patterns")
+        if not isinstance(join_text_blocks, bool):
+            raise ValueError("join_text_blocks must be boolean")
+        self.join_text_blocks = join_text_blocks
         self.policy = AgentPolicy(Scanner(patterns, []))
         self._redactor()
 
@@ -72,14 +75,19 @@ class ToolPolicy:
                 not isinstance(item, dict) or item.get("type") != "text"
                 or not isinstance(item.get("text"), str) for item in result["content"]):
             raise ValueError("expected text-only tool result")
-        return self._mask(result)
+        cleaned = self._mask(result)
+        # Some hosts concatenate text blocks verbatim. Check the exact released
+        # view after masking, without changing block boundaries or annotations.
+        if self.join_text_blocks and len(cleaned["content"]) > 1:
+            self.check("".join(item["text"] for item in cleaned["content"]))
+        return cleaned
 
 
 class Interceptors:
     """Return method results. The host owns JSON-RPC errors, IDs and transport."""
 
-    def __init__(self, patterns):
-        self.tools = ToolPolicy(patterns)
+    def __init__(self, patterns, *, join_text_blocks=False):
+        self.tools = ToolPolicy(patterns, join_text_blocks=join_text_blocks)
 
     def handle(self, method, params=None):
         if params is None:

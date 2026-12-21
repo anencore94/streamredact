@@ -99,14 +99,16 @@ Enable plugins and enforce violations before tool dispatch. In a fresh Python
 
 ```sh
 python -m pip install 'streamredact[contextforge]==0.3.0'
-python -I integration/optional/test_contextforge.py -v
+python -I integration/optional/test_contextforge.py Hooks.test_manager -v
 ```
 
 The pre-hook checks names and decoded arguments, including keys. It cannot
 recover duplicate keys discarded by the host. The post-hook copies text-only
 results, masks string values including structured content and metadata, and
 denies residual matches. It does not redact headers or binary data. Fields
-are independent. Set payload and concurrency limits before invoking these
+are independent in 0.3.0. A [checkout option](interceptors.md#joined-text-blocks)
+checks text concatenated across blocks. Install `./bindings/python[contextforge]`
+to run the complete checkout test file. Set payload and concurrency limits before invoking these
 synchronous scans inside async hooks. Validate the tool schema after masking.
 Check that gateway caches, logs and other routes cannot bypass the hooks.
 
