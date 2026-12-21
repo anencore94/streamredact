@@ -54,3 +54,43 @@ Each row uses an isolated warmed process running the mixed policy on a 1 MiB fie
 | Source | 4 | Native | 3,400 | 1.038 | 1.869 | 1.213 | 12.8 |
 
 The [CI workflow](../.github/workflows/go-wasm.yml) runs shorter timing and allocation probes on macOS and Linux. It checks correctness on both platforms. Shared-runner timings are informational. The local [verification script](../scripts/check-go-native.sh) also passed 121 comparisons with the Rust oracle and 144 direct WASM/native comparisons. Real Bifrost and kagent Go clients sent each clean control once. Denials added zero requests and zero body bytes in ordinary and streaming modes.
+
+## Complete native fields
+
+When the entire field is already available and the context has no cancellation
+channel, the Go host can lend one slice to Rust. A pattern hit near the start
+can return without crossing the Go/Rust boundary for every remaining block.
+Code and rename policies still use 64 KiB internal steps to resolve the first
+hit across families. Cancelable contexts retain the existing block checks.
+Use the application's original context throughout.
+
+[All samples](go-complete.csv) compare `775a89e` with this checkout on
+Apple M2, Go 1.27.4 and native Rust. Each entry below is the median of five
+100-call means in µs. The [benchmark](../bindings/go/native_cgo_test.go)
+checks the rule, family, and byte offsets on every hit. A near miss ends in
+`DEMO-12345X` and has hit offset -1. Inputs are reused, so these results
+measure warm buffers and exclude network, policy compilation and decoding.
+
+| Bytes | Outcome | Background before → after | Cancelable before → after |
+| ---: | --- | ---: | ---: |
+| 65537 | Last ID | 2.024 → 1.586 | 2.087 → 2.095 |
+| 1048576 | Near miss | 25.465 → 19.341 | 22.416 → 23.087 |
+| 1048576 | First ID | 0.838 → 0.173 | 0.883 → 0.900 |
+| 1048576 | Last ID | 20.061 → 14.949 | 19.152 → 19.863 |
+| 16777216 | Near miss | 308.441 → 213.930 | 306.309 → 308.555 |
+| 16777216 | First ID | 8.518 → 0.193 | 7.855 → 7.708 |
+| 16777216 | Last ID | 305.969 → 216.736 | 309.043 → 304.630 |
+
+Early hits read only a prefix. Dividing the full input size by their time
+would overstate scan throughput. Large cancelable controls varied by up to
+4%. The 256 B near miss rose from 288 to 333 ns with a background context
+and 243 to 359 ns with cancellation. The short samples are noisy and do
+not establish a small-field speedup.
+
+Use the candidate benchmark on both checkouts. Rebuild each archive with
+`./scripts/build-go-native.sh`. From `bindings/go`, run
+
+```sh
+go test -tags streamredact_native -mod=readonly -run '^$' \
+  -bench '^BenchmarkNativeComplete$' -benchtime=100x -count=5 -benchmem .
+```
