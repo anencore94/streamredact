@@ -1,6 +1,6 @@
 //! Borrow ordered fields from bounded JSON tool payloads. Anything outside this subset goes through
 //! the adapter's full JSON decoder, including duplicate keys or unpaired surrogates.
-use crate::json_escape::{Escape, short_escape};
+use crate::json_escape::{short_escape, unicode_escape};
 use memchr::memchr2;
 use std::borrow::Cow;
 
@@ -11,7 +11,6 @@ fn whitespace(s: &str) -> &str {
 fn string(input: &str) -> Option<(Cow<'_, str>, &str)> {
     let mut s = input.strip_prefix('"')?;
     let mut decoded: Option<String> = None;
-    let mut unicode_escapes = 0;
     loop {
         let end = memchr2(b'"', b'\\', s.as_bytes())?;
         let (span, rest) = s.split_at(end);
@@ -40,33 +39,28 @@ fn string(input: &str) -> Option<(Cow<'_, str>, &str)> {
             String::with_capacity(span.len() + tail)
         });
         buf.push_str(span);
-        // Consume adjacent short escapes together without restarting the
-        // delimiter search for every escaped byte.
+        // Consume adjacent escapes without restarting the delimiter search.
         s = rest;
-        while let [b'\\', byte, ..] = s.as_bytes() {
-            if *byte == b'u' {
-                break;
+        while let Some(code) = s.strip_prefix('\\') {
+            if let Some(digits) = code.strip_prefix('u') {
+                let (ch, tail) = unicode_escape(digits)?;
+                buf.push(ch);
+                s = tail;
+                continue;
             }
-            buf.push(short_escape(*byte)?);
-            s = &s[2..];
-        }
-        if !s.starts_with('\\') {
-            continue;
-        }
-        if unicode_escapes == 32 {
-            return None;
-        }
-        unicode_escapes += 1;
-        let rest = s;
-        let mut escape = Escape::AfterSlash;
-        let mut bytes = rest[1..].bytes();
-        loop {
-            if let Some(c) = escape.advance(bytes.next()?).ok()? {
-                buf.push(c);
-                break;
+            buf.push(short_escape(*code.as_bytes().first()?)?);
+            s = &code[1..];
+            // Copy short ASCII runs directly between adjacent escapes.
+            // Leave long or non-ASCII spans to the bulk scanner.
+            for _ in 0..8 {
+                let byte = *s.as_bytes().first()?;
+                if !(0x20..0x80).contains(&byte) || matches!(byte, b'"' | b'\\') {
+                    break;
+                }
+                buf.push(char::from(byte));
+                s = &s[1..];
             }
         }
-        s = &rest[rest.len() - bytes.len()..];
     }
 }
 
@@ -233,6 +227,22 @@ mod tests {
         for count in [255, 256] {
             let text = format!("[{}]", vec!["false"; count].join(","));
             assert_eq!(result_fields(&text).is_some(), count == 255);
+        }
+    }
+
+    #[test]
+    fn short_ascii_runs_stop_at_json_and_utf8_boundaries() {
+        for width in 0..=10 {
+            let span = "x".repeat(width);
+            let text = format!(r#""\n{span}한\t{span}\\\u0061""#);
+            assert_eq!(
+                result_fields(&text).unwrap(),
+                [format!("\n{span}한\t{span}\\a")]
+            );
+            for byte in 0..=31 {
+                let bad = format!("\"\\n{span}{}\"", char::from(byte));
+                assert!(result_fields(&bad).is_none());
+            }
         }
     }
 

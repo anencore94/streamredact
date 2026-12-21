@@ -44,7 +44,7 @@ The other route names are `python`, `front-chat`, `front-responses` and `front-r
 
 See the [0.2.0 local macOS results](../results/litellm-macos-0.2.0/README.md) and [earlier Ubuntu results](../results/litellm-tool-arguments/README.md) for separate comparisons with the original decoder.
 
-The agent pre-call hook checks the function name, validates its arguments, then scans the original JSON text and each decoded key and value in order. A 1 MiB plain string in a function call used to spend most of its time in CPython's JSON decoder. The Python binding recognizes nested objects with up to 16 unique keys per object, arrays, strings, integers up to 18 digits, booleans and null in Rust. Unescaped spans borrow the input during parsing. Escaped strings use the same escape decoder as the streaming Chat parser. Inputs exceeding 256 values, depth 32, 16 keys per object or 32 Unicode escapes per string defer to the original validator, as do floats, larger integers, duplicate decoded keys, malformed input and unpaired surrogates. Matching, normalization and code or signal policies still use the same fields.
+The agent pre-call hook checks the function name, validates its arguments, then scans the original JSON text and each decoded key and value in order. A 1 MiB plain string in a function call used to spend most of its time in CPython's JSON decoder. The Python binding recognizes nested objects with up to 16 unique keys per object, arrays, strings, integers up to 18 digits, booleans and null in Rust. Unescaped spans borrow the input during parsing. Complete Unicode escapes are decoded four digits at a time. The streaming Chat parser retains incremental decoding and shares surrogate validation. Inputs exceeding 256 values, depth 32 or 16 keys per object defer to the original validator, as do floats, larger integers, duplicate decoded keys, malformed input and unpaired surrogates. Matching, normalization and code or signal policies still use the same fields.
 
 The **Profile and compare two installed LiteLLM hooks** job builds baseline revision `de550c726c165139ff20a80eeec0aeb1324338d6` and the tested revision in separate directories on the same runner. Both use Python 3.12, LiteLLM 1.115.0.dev1 and the same dependency installation. The comparison first runs the same live provider assertions and differential field-order tests against both builds. Two timed passes alternate the build order (before/after, after/before). Both builds use the same shuffled case order in each pass. Full runs take 128 measured calls per pass after eight warm-up calls per fixture. Timing covers successful and denied pre-call hooks, including UTF-8 conversion and the Rust matcher. Pure-hook values are absolute elapsed times on prebuilt requests. The async pass-through is a separate control.
 
@@ -203,3 +203,19 @@ The [thread benchmark](result_threads.py) now also covers a two-block JSON array
 | Repeated Unicode escapes | 1,266 | 1,209 | 693 |
 
 Nested inputs previously returned to Python for decoding under the GIL. The Rust path checks each decoded key and value in order while borrowing unescaped strings. The nested object p99 went from 30.9 ms to 116 µs. The Unicode-heavy fallback regressed from 5.65 to 7.12 ms p99 in this run. All three runs checked the same number of matches and near misses with zero verdict differences. These isolated measurements exclude gateway overhead and transport.
+
+### Unicode tool fields
+
+The [decoded field benchmark](result_threads.py) adds escaped Korean, UTF-16 surrogate pairs and a mixture of short escapes and Unicode. Run the concurrent tool field commands above with this script. For a second Python implementation install `orjson==3.13.0` and `regex==2026.12.19`, then run `python -I benchmarks/litellm/result_threads.py orjson-regex`. Each engine checks identical valid inputs for the same ASCII case-insensitive pattern. The orjson comparison only applies to valid fixtures with unique keys because that decoder drops duplicate keys.
+
+The table shows 1 MiB checks/s with four Python threads on Apple M2 and CPython 3.12.11. The linked CSV files give latency percentiles, CPU time and cumulative peak RSS for 36 cases per implementation.
+
+| Payload | [Before at ea5e1d5](unicode-before.csv) | [Candidate](unicode-after.csv) | [Python JSON and re](unicode-python.csv) | [orjson and regex](unicode-orjson.csv) |
+| --- | ---: | ---: | ---: | ---: |
+| ASCII as Unicode escapes | 1,266 | 9,850 | 690 | 2,221 |
+| Escaped Korean | 1,027 | 7,295 | 671 | 1,728 |
+| Surrogate pairs | 1,310 | 9,660 | 1,039 | 2,119 |
+| Mixed escapes | 741 | 4,844 | 400 | 1,111 |
+| Short log rows | 2,763 | 4,045 | 197 | 2,093 |
+
+The previous decoder handed strings back to Python after 32 Unicode escapes. The new path validates each complete escape in Rust and copies short ASCII runs between escaped delimiters. For escaped ASCII, p99 fell from 6.33 ms to 513 µs. The candidate exceeded both Python implementations in throughput on all 36 cases in this single run. It improved on the previous wheel in 29 cases. One-thread plain 1 MiB p50 rose from 64.2 to 67.7 µs. These measurements cover only the decoded check, with equal numbers of matches and near misses. They exclude HTTP and the rest of the guardrail.
