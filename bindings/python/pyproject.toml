@@ -5,7 +5,7 @@ build-backend = "maturin"
 [project]
 name = "streamredact"
 authors = [{name = "Jaeyeon Kim"}]
-version = "0.2.2"
+version = "0.3.0"
 description = "Redact sensitive bytes across stream chunks and check requests before dispatch"
 readme = "../python/README.md"
 requires-python = ">=3.10"
@@ -21,6 +21,7 @@ streamredact-tool-hook = "streamredact_adapter.tool_hook:main"
 streamredact-gateway = "streamredact_adapter.gateway:main"
 
 [project.optional-dependencies]
+contextforge = ["cpex==0.1.4"]
 signed-approval = ["cryptography>=41"]
 gateway = ["httpx>=0.28,<1", "uvicorn>=0.30,<1", "orjson>=3.10,<4"]
 litellm = ["litellm[proxy]>=1.109.1,<2"]

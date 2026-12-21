@@ -60,7 +60,13 @@ class Quickstarts(unittest.TestCase):
         for name in ("README.md", "bindings/python/README.md", "README.agent.md"):
             with self.subTest(guide=name):
                 guide = (ROOT / name).read_text(encoding="utf-8")
-                self.assertIn(f"pip install 'streamredact=={version('streamredact')}'", guide)
+                # Package docs ship with the candidate. Repository guides track PyPI
+                # until all three wheels have been published and installed.
+                expected = version("streamredact")
+                if name == "bindings/python/README.md":
+                    manifest = (ROOT / "bindings/python/pyproject.toml").read_text(encoding="utf-8")
+                    expected = re.search(r'^version = "([^"]+)"$', manifest, re.M)[1]
+                self.assertIn(f"pip install 'streamredact=={expected}'", guide)
                 blocks = re.findall(r"^```python\n(.*?)^```$", guide, re.M | re.S)
                 if name == "README.agent.md":
                     self.assertGreaterEqual(len(blocks), 2)

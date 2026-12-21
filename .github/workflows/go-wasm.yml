@@ -82,6 +82,13 @@ jobs:
           cache: false
       - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy,rustfmt,llvm-tools-preview --target wasm32-unknown-unknown
       - run: ./scripts/check-go-native.sh
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        if: runner.os == 'Linux'
+        with:
+          python-version: '3.12'
+      - name: Exercise packaged MCP relay and ContextForge on loopback
+        if: runner.os == 'Linux'
+        run: STREAMREDACT_TEST_PYTHON=python ./scripts/check-mcp-live.sh
       - name: Compare field and Chat JSON costs in the same binary
         run: |
           export STREAMREDACT_WASM="$PWD/bindings/wasm/target/wasm32-unknown-unknown/release/streamredact_wasm.wasm"

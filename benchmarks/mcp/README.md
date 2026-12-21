@@ -1,0 +1,108 @@
+# MCP gateway measurements
+
+Apple M2, macOS arm64, Python 3.12.11, native release build, Go 1.27.4.
+Synthetic local observations. Use the [integration instructions](../../docs/mcp-gateway.md)
+to build from the checkout first.
+
+```sh
+python -m pip install 'cpex-pii-filter==0.3.12'
+python benchmarks/mcp/run.py
+(cd bindings/go && go test -tags streamredact_native -run '^$' -bench BenchmarkRelay -benchtime=5x ./mcprelay)
+```
+
+## Decoded hooks and raw JSON
+
+[Runner](run.py) · [26 measured rows](apple-m2.csv)
+
+One text block contains one synthetic address per KiB or a near miss with
+a space in place of @. Each row runs in a new process. One untimed validation
+pass checks the SHA-256 of the entire expected output, then five measured
+calls give median elapsed, first output and process CPU milliseconds. All 13
+positive and 13 negative fixtures matched exactly. Mismatch columns count
+incorrect fixture outputs. These fixtures do not estimate real-world recall.
+
+| Text | CPEX email only | StreamRedact hook | Raw JSON transform | First raw write |
+| --- | ---: | ---: | ---: | ---: |
+| 1 KiB | 0.0162 ms | 0.0163 ms | 0.0042 ms | 0.0037 ms |
+| 64 KiB | 0.0248 ms | 0.0791 ms | 0.0341 ms | 0.0076 ms |
+| 1 MiB | 0.2790 ms | 0.7076 ms | 0.4854 ms | 0.0077 ms |
+| 10 MiB | 2.3999 ms | 7.2281 ms | 4.9995 ms | 0.0086 ms |
+| 100 MiB | outside comparison | outside comparison | 51.8841 ms | 0.0196 ms |
+
+The table shows positives. At 1 MiB the CPEX email detector was faster on
+matches. On near misses the hook took 0.6280 ms versus 1.3585 ms for CPEX.
+CPEX uses its email detector with ten other detectors disabled. StreamRedact
+uses a narrow synthetic pattern and checks the result again. The two policies
+have different coverage. Hook timings start with decoded payloads and end
+when the plugin returns. No gateway, dispatch, network or serialization is timed.
+
+The wire row reads an in-memory JSON-RPC envelope and writes to a counting
+sink that discards timed output. The first write can be a JSON prefix.
+Peak RSS includes Python, imported plugins, fixture construction and input.
+It is unsuitable for estimating incremental engine memory. The 100 MiB row
+exercises only the transformer beyond the PII plugin's default 10 MiB text
+limit and the relay's 16 MiB document limit.
+
+## Original native relay
+
+[Loopback benchmark](../../bindings/go/mcprelay/relay_test.go) ·
+[Initial run](relay-before.txt) · [Final run](relay.txt)
+
+Each operation calls the Go handler in process with a safe request, dispatches
+to a loopback HTTP server, masks two fields, validates the reply and writes to
+a response recorder. Text padding indicates workload size. The first client
+write waits for the full decision. Numbers below are five-operation means.
+Allocation totals include the test harness and server. They measure cumulative
+Go allocations per operation, excluding native allocations and peak RSS.
+
+| Padding | JSON | SSE | JSON allocated | SSE allocated |
+| --- | ---: | ---: | ---: | ---: |
+| 1 KiB | 0.51 ms | 0.30 ms | 0.088 MB | 0.081 MB |
+| 64 KiB | 0.77 ms | 0.90 ms | 0.69 MB | 0.90 MB |
+| 1 MiB | 5.51 ms | 6.89 ms | 9.71 MB | 12.73 MB |
+| 10 MiB | 37.19 ms | 62.11 ms | 88.67 MB | 109.24 MB |
+
+The initial version decoded full SSE results twice and grew buffers dynamically.
+The first revision checks the event method before decoding the terminal result,
+preallocates output and uses known JSON content lengths. For 10 MiB SSE the
+initial run used 186.83 MB per operation and 79.08 ms. Small JSON cases were
+slower on the second run. Five iterations cannot establish timing significance.
+
+## Session-capable relay
+
+[Before and after](session-relay.csv) · [Concurrent runs](session-load.txt) ·
+[Tests](../../bindings/go/mcprelay/session_test.go)
+
+The following comparison supersedes the five-operation sample above. The same
+stateless benchmark ran at 81ca03f and with the session-capable handler in
+default mode on the same Apple M2, Go 1.27.4 and native archive. Each cell is
+the median of three ten-operation means. Run the following in bindings/go.
+
+```sh
+go test -tags streamredact_native -run '^$' -bench BenchmarkRelay -benchtime=10x -count=3 ./mcprelay
+go test -tags streamredact_native -count=10 -run TestConcurrentSessions -v ./mcprelay
+```
+
+| Padding | JSON before → after (ms) | SSE before → after (ms) |
+| --- | ---: | ---: |
+| 1 KiB | 0.236 → 0.153 | 0.191 → 0.141 |
+| 64 KiB | 0.542 → 0.294 | 0.681 → 0.293 |
+| 1 MiB | 4.234 → 2.348 | 6.546 → 2.669 |
+| 10 MiB | 41.279 → 15.544 | 62.001 → 17.973 |
+
+The relay validates envelope fields while inspecting tokens, feeds JSON
+directly from HTTP into the redactor and compacts SSE lines in one event
+buffer. It still retains a complete approved reply before writing any bytes.
+At 10 MiB cumulative Go allocations per operation fell from 88.65 to 44.15 MB
+for JSON and 109.22 to 54.67 MB for SSE. Small timings include scheduling noise.
+No RSS, long-duration or cross-machine guarantee follows from this run.
+
+The separate load test used eight concurrent sessions with 100 sequential
+calls each, repeated ten times. Four upstream sessions returned JSON and four
+returned SSE. Each run checked 640 allowed results for session identity and
+two replacements, plus 160 rejected requests. Across 8,000 attempts, exactly
+6,400 reached the loopback tool. The medians of the ten runs' p50, p95 and p99
+were 0.164, 0.482 and 0.652 ms. These include fast local denials, use small
+synthetic payloads and exclude session setup. The front end uses an in-process
+HTTP recorder. The upstream uses real TCP. The standalone SDK and ContextForge
+smoke tests measure correctness separately.

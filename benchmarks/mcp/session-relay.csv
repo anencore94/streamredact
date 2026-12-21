@@ -1,0 +1,9 @@
+case,before_ns,after_ns,before_bytes,after_bytes
+BenchmarkRelay/1KiB/application/json-4,236312,152596,55448,37704
+BenchmarkRelay/1KiB/text/event-stream-4,191425,140883,56919,55627
+BenchmarkRelay/64KiB/application/json-4,541608,293912,683219,367702
+BenchmarkRelay/64KiB/text/event-stream-4,681138,293283,883376,455175
+BenchmarkRelay/1MiB/application/json-4,4234121,2348421,9698759,5313249
+BenchmarkRelay/1MiB/text/event-stream-4,6546446,2669238,12711319,6385596
+BenchmarkRelay/10MiB/application/json-4,41279442,15544412,88650059,44146439
+BenchmarkRelay/10MiB/text/event-stream-4,62001438,17973088,109217992,54665135

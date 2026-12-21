@@ -27,6 +27,8 @@ type State struct {
 	Scan          func([]byte) error
 	Decode        func([]byte) Tokens
 	Bytes, Values int
+	// Observe sees outer document values only. Data expires on the next token.
+	Observe func(depth int, key string, kind byte, data []byte) error
 }
 
 func (s *State) String(data []byte, level int) error {
@@ -48,8 +50,8 @@ func (s *State) Document(raw []byte, level int) error {
 	// Embedded JSON gets a separate decoder. The outer token stays
 	// valid until the nested inspection has finished.
 	d := s.Decode(raw)
-	var value func(int) error
-	value = func(depth int) error {
+	var value func(int, string) error
+	value = func(depth int, name string) error {
 		s.Values--
 		if s.Values < 0 || depth > 32 {
 			return ErrInvalid
@@ -61,6 +63,11 @@ func (s *State) Document(raw []byte, level int) error {
 		if err != nil {
 			return ErrInvalid
 		}
+		if level == 0 && s.Observe != nil {
+			if err := s.Observe(depth, name, kind, data); err != nil {
+				return err
+			}
+		}
 		switch kind {
 		case '{', '[':
 			var seen map[string]struct{}
@@ -68,6 +75,7 @@ func (s *State) Document(raw []byte, level int) error {
 				seen = make(map[string]struct{})
 			}
 			for d.more() {
+				var field string
 				if kind == '{' {
 					k, key, err := d.next()
 					if err != nil || k != '"' {
@@ -77,12 +85,13 @@ func (s *State) Document(raw []byte, level int) error {
 					if _, dup := seen[string(key)]; dup {
 						return ErrInvalid
 					}
-					seen[string(key)] = struct{}{}
+					field = string(key)
+					seen[field] = struct{}{}
 					if err := s.Scan(key); err != nil {
 						return err
 					}
 				}
-				if err := value(depth + 1); err != nil {
+				if err := value(depth+1, field); err != nil {
 					return err
 				}
 			}
@@ -101,7 +110,7 @@ func (s *State) Document(raw []byte, level int) error {
 		}
 		return nil
 	}
-	if err := value(0); err != nil {
+	if err := value(0, ""); err != nil {
 		return err
 	}
 	if _, _, err := d.next(); err != io.EOF {

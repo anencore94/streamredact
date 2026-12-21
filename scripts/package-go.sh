@@ -24,7 +24,7 @@ for part in . bifrost kagent; do
 done
 mkdir -p "$out/go/internal/inspect" "$out/go/internal/sdk" "$out/go/internal/sdktest" "$out/go/internal/loadtest"
 for src in json_stream.go json_stream_cgo.go json_stream_cgo_test.go engine.go engine_test.go json.go json_test.go \
-    internal/inspect/json.go internal/inspect/json_borrow.go internal/inspect/json_compat.go internal/inspect/json_borrow_test.go \
+    internal/inspect/json.go internal/inspect/json_borrow.go internal/inspect/json_compat.go internal/inspect/json_borrow_test.go internal/inspect/observe_test.go \
     internal/sdktest/suite.go internal/sdktest/suite_test.go internal/loadtest/load.go internal/loadtest/load_test.go \
     internal/sdk/view.go internal/sdk/view_test.go bifrost/fields.go bifrost/fields_test.go kagent/fields.go kagent/fields_test.go \
     profile_test.go native_disabled.go native_disabled_test.go \
@@ -32,11 +32,13 @@ for src in json_stream.go json_stream_cgo.go json_stream_cgo_test.go engine.go e
     cp "bindings/go/$src" "$out/go/$src"
 done
 if [ "$1" = native ]; then
-    mkdir -p "$out/go/lib"
+    mkdir -p "$out/go/lib" "$out/go/mcprelay" "$out/go/cmd/streamredact-mcp"
+    cp bindings/go/mcprelay/relay.go bindings/go/mcprelay/relay_test.go bindings/go/mcprelay/session.go bindings/go/mcprelay/session_test.go "$out/go/mcprelay/"
+    cp bindings/go/cmd/streamredact-mcp/main.go bindings/go/cmd/streamredact-mcp/main_test.go "$out/go/cmd/streamredact-mcp/"
     cp bindings/go/lib/libstreamredact_go.a "$out/go/lib/"
     cp bindings/go/native_stamp.go "$out/go/"
     printf '%s %s %s\n' "$rev" "$(go env GOOS)" "$(go env GOARCH)" > "$out/BUILD"
-    (cd "$out" && shasum -a 256 BUILD go/lib/*.a go/internal/*/*.go go/*.go go/go.* go/*/*.go go/*/go.* > SHA256SUMS)
+    (cd "$out" && shasum -a 256 BUILD go/lib/*.a go/cmd/streamredact-mcp/*.go go/internal/*/*.go go/*.go go/go.* go/*/*.go go/*/go.* > SHA256SUMS)
 else
     cp "$STREAMREDACT_WASM" bindings/wasm/streamredact.mjs "$out/"
     (cd "$out" && shasum -a 256 streamredact_wasm.wasm streamredact.mjs go/internal/*/*.go go/*.go go/go.* go/*/*.go go/*/go.* > SHA256SUMS)

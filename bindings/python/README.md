@@ -8,7 +8,7 @@
 - **Block a request** when denial must mean zero provider bytes. Hold the entire request, scan it and only connect or send after an allow decision.
 
 ```sh
-python -m pip install 'streamredact==0.2.2'
+python -m pip install 'streamredact==0.3.0'
 ```
 
 ```python
@@ -35,7 +35,7 @@ StreamRedact checks AI agent tool arguments and results locally before they leav
 For a local wheel, add `--no-index --find-links ./wheels` to the install command. From a source checkout, use `python -m pip install ./bindings/python` instead.
 
 ```sh
-python -m pip install 'streamredact==0.2.2'
+python -m pip install 'streamredact==0.3.0'
 streamredact evaluate --demo
 streamredact scan --preset secrets --preset pii-kr .   # rule, line, column; never the value
 streamredact presets --patterns                         # list the built-in rules
@@ -51,7 +51,7 @@ streamredact evaluate --policy policy.json cases.jsonl --json
 
 Each line has an `expect` value of `allow` or `block` and one of `result` (text), `tool` plus `arguments` (name and JSON string), or `chat` (Chat Completions object). The report shows counts, recall, false-positive rate and up to 20 mismatch line numbers. Exit codes are 0 for agreement, 1 for mismatches and 2 for input errors. The base install runs the evaluator offline. Install the `litellm` extra to run the proxy adapter.
 
-**LiteLLM request masking** in 0.2.2 covers matches beyond the first 1,000. On 0.2.1, keep LiteLLM in `block` mode if a field could contain more than 1,000 matches. In that version `NamedRules.mask` can leave later matches unchanged. This limit does not apply to the streaming redactor above. See the [installed masker check](https://github.com/anencore94/streamredact/blob/main/integration/gateways.md#check-the-installed-request-masker).
+**LiteLLM request masking** in 0.3.0 covers matches beyond the first 1,000. On 0.2.1, keep LiteLLM in `block` mode if a field could contain more than 1,000 matches. In that version `NamedRules.mask` can leave later matches unchanged. This limit does not apply to the streaming redactor above. See the [installed masker check](https://github.com/anencore94/streamredact/blob/main/integration/gateways.md#check-the-installed-request-masker).
 
 Use the same presets in code:
 
@@ -105,7 +105,7 @@ Use authenticated host IDs and ordered turns from zero. Refuse dispatch on excep
 Install the development wheel with the `gateway` extra. In an activated environment with the wheel in `./wheels`, run the following commands after setting `STREAMREDACT_CLIENT_TOKEN` and `STREAMREDACT_UPSTREAM_TOKEN` to different secrets. The latter is your Bifrost virtual key or LiteLLM proxy key.
 
 ```sh
-python -m pip install 'streamredact[gateway]==0.2.2'
+python -m pip install 'streamredact[gateway]==0.3.0'
 printf '%s\n' '{"dlp_patterns":["DEMO-[0-9]{6}"]}' > policy.json
 streamredact-gateway --gateway bifrost --base-url http://127.0.0.1:8080 --model openai/gpt-4o-mini --policy policy.json
 ```
@@ -139,7 +139,7 @@ python -m streamredact evaluate --demo
 Install the published package in a Python virtual environment. It includes the agent and code APIs.
 
 ```sh
-python -m pip install 'streamredact==0.2.2'
+python -m pip install 'streamredact==0.3.0'
 ```
 
 ```python
@@ -227,7 +227,7 @@ A caller building its own gateway can open a `scanner.chat_stream()` session and
 Install the adapter extra in the proxy's Python environment. The development scenario suite uses LiteLLM 1.113.0.
 
 ```sh
-python -m pip install 'streamredact[litellm]==0.2.2'
+python -m pip install 'streamredact[litellm]==0.3.0'
 ```
 
 Save this as `litellm.yaml`.
@@ -377,4 +377,10 @@ For many fields, create a `Scanner(patterns, [])` once and call its `redactor()`
 
 ## Migrating from stream-dlp 0.2.0
 
-Install `streamredact==0.2.2` in a fresh environment. Switch Python imports from `stream_dlp` to `streamredact` and from `stream_dlp_adapter` to `streamredact_adapter`. Use the `streamredact`, `streamredact-gateway` and `streamredact-tool-hook` commands. Update LiteLLM class names from `StreamDlp` and `StreamDlpGuardrail` to `StreamRedact` and `StreamRedactGuardrail`. Change the default guardrail name to `streamredact` and the environment variable prefix to `STREAMREDACT_`. Keep existing `dlp_` policy keys. Recheck a permitted and a denied request before switching traffic.
+Install `streamredact==0.3.0` in a fresh environment. Switch Python imports from `stream_dlp` to `streamredact` and from `stream_dlp_adapter` to `streamredact_adapter`. Use the `streamredact`, `streamredact-gateway` and `streamredact-tool-hook` commands. Update LiteLLM class names from `StreamDlp` and `StreamDlpGuardrail` to `StreamRedact` and `StreamRedactGuardrail`. Change the default guardrail name to `streamredact` and the environment variable prefix to `STREAMREDACT_`. Keep existing `dlp_` policy keys. Recheck a permitted and a denied request before switching traffic.
+
+## JSON stream filtering in 0.3.0
+
+Select multiple JSON string paths and optionally match a sibling field. The filter decodes escapes on selected strings and preserves untouched bytes. Discard partial output on failure. For zero upstream bytes on denial, inspect the full request before dispatch. See the [JSON guide](https://github.com/anencore94/streamredact/blob/v0.3.0/docs/json-stream.md).
+
+Install `streamredact[contextforge]==0.3.0` for the optional CPEX tool hooks. Follow the [MCP gateway guide](https://github.com/anencore94/streamredact/blob/v0.3.0/docs/mcp-gateway.md) for setup and limitations.
