@@ -2,7 +2,7 @@
 
 from streamredact_native.streamredact_native import _tool_scalar_object
 
-from .agent import _load_json
+from .agent import _audit_context, _load_json
 from .interceptors import ToolPolicy
 
 
@@ -58,7 +58,10 @@ class LiteLLMTools:
                 raise ValueError
             # LiteLLM can coerce malformed or non-object arguments to {}.
             # Validate before conversion and send the inspected private object.
-            if self.tools.policy.scanner._first_text(raw) is not None:
+            # Keep audit rule ordering on the full path. A streaming hit
+            # is final, but a miss must still validate every argument.
+            probe = len(raw) >= 256 * 1024 and raw.isascii() and _audit_context.get() is None
+            if self.tools.policy.scanner._blocked_tool_input(raw, probe):
                 raise ValueError
             arguments = _tool_scalar_object(raw) if raw.isascii() else None
             if arguments is None:

@@ -35,6 +35,10 @@ def fixture(size, kind):
         end = '","weight":0.5}'
     if kind == "nested-last":
         end = '","config":{"include":true}}'
+    if kind == "dense-miss":
+        unit = r"DEMO-12345\u0058 "
+    if kind == "one-escaped":
+        prefix += r"DEMO-12345\u0036 "
     if kind == "early":
         prefix += suffix
         suffix = ""
@@ -48,7 +52,7 @@ def fixture(size, kind):
     raw = prefix + unit * n + " " * remainder + suffix + end
     if len(raw.encode()) != size:
         raise AssertionError("wrong fixture size")
-    return raw, kind in ("early", "late", "dense", "nested", "flags-late")
+    return raw, kind in ("early", "late", "dense", "nested", "flags-late", "one-escaped")
 
 
 class Sink:
@@ -113,12 +117,15 @@ if __name__ == "__main__":
     os.environ["LITELLM_TELEMETRY"] = "False"
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--scalars", action="store_true", help="include mixed scalar and fallback cases")
+    parser.add_argument("--prefix", action="store_true", help="include escaped prefix hits and near misses")
     parser.add_argument("--decoder", choices=("installed", "orjson"), default="installed",
                         help="replace only the argument decoder in this synthetic process")
     args = parser.parse_args()
     cases = ("clean", "late", "escapes", "newlines", "dense", "nested", "integer", "unicode", "early")
     if args.scalars:
         cases += ("flags", "flags-late", "float", "nested-last")
+    if args.prefix:
+        cases += ("dense-miss", "one-escaped")
     guard = LiteLLMTools([r"DEMO-[0-9]{6}"])
     writer = csv.writer(sys.stdout, lineterminator="\n")
     writer.writerow(["bytes", "case", "workers", "decision", "samples", "p50_us", "p95_us", "p99_us",

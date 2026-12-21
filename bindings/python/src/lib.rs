@@ -162,6 +162,13 @@ impl Scanner {
         }
     }
 
+    fn _blocked_tool_input(&self, py: Python<'_>, text: &str, probe: bool) -> bool {
+        inspect_field(py, text.len(), || {
+            self.0.first_match(text.as_bytes()).is_some()
+                || (probe && tool_arguments::blocked_prefix(&self.0, text))
+        })
+    }
+
     fn _first_text(&self, py: Python<'_>, text: &str) -> Option<HitTuple> {
         inspect_field(py, text.len(), || {
             self.0.first_match(text.as_bytes()).map(hit_tuple)
