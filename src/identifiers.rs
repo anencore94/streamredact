@@ -13,6 +13,8 @@ pub(crate) struct Identifiers {
     width: usize,
     delimiter: u8,
     digits: usize,
+    left_boundary: bool,
+    right_boundary: bool,
 }
 
 fn word(byte: u8) -> bool {
@@ -26,10 +28,13 @@ impl Identifiers {
         let mut layout = None;
         let mut names = HashMap::new();
         for (rule, pattern) in sources.iter().enumerate() {
-            let (prefix, count) = pattern
-                .strip_prefix(r"\b")?
-                .strip_suffix(r"}\b")?
-                .split_once("[0-9]{")?;
+            // Only remove the assertions explicitly present. Mixed boundary
+            // requirements must retain rule-specific priority in the regex engine.
+            let left = pattern.starts_with(r"\b");
+            let right = pattern.ends_with(r"\b");
+            let pattern = pattern.strip_prefix(r"\b").unwrap_or(pattern);
+            let pattern = pattern.strip_suffix(r"\b").unwrap_or(pattern);
+            let (prefix, count) = pattern.strip_suffix('}')?.split_once("[0-9]{")?;
             let (delimiter, name) = prefix.as_bytes().split_last()?;
             if !(1..=64).contains(&name.len())
                 || !name.iter().copied().all(word)
@@ -39,14 +44,14 @@ impl Identifiers {
                 return None;
             }
             let digits = count.parse::<usize>().ok()?;
-            let shape = (name.len(), *delimiter, digits);
+            let shape = (name.len(), *delimiter, digits, left, right);
             if !(1..=64).contains(&digits) || layout.is_some_and(|l| l != shape) {
                 return None;
             }
             layout = Some(shape);
             names.entry(name.to_ascii_lowercase()).or_insert(rule);
         }
-        let (width, delimiter, digits) = layout?;
+        let (width, delimiter, digits, left_boundary, right_boundary) = layout?;
         // Duplicate names share the first rule, so a single distinct
         // prefix always resolves to rule zero.
         let names = if names.len() == 1 {
@@ -59,6 +64,8 @@ impl Identifiers {
             width,
             delimiter,
             digits,
+            left_boundary,
+            right_boundary,
         })
     }
 
@@ -100,8 +107,8 @@ impl Identifiers {
         let split = start + self.width;
         let end = split + 1 + self.digits;
         if !bytes[end - 1].is_ascii_digit()
-            || bytes.get(end).is_some_and(|&b| word(b))
-            || (start > 0 && word(bytes[start - 1]))
+            || (self.right_boundary && bytes.get(end).is_some_and(|&b| word(b)))
+            || (self.left_boundary && start > 0 && word(bytes[start - 1]))
             || !bytes[split + 1..end - 1].iter().all(u8::is_ascii_digit)
         {
             return None;
