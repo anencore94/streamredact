@@ -201,3 +201,45 @@ rows and lower than the preceding native run in 16. Both nonzero 64 KiB
 16-rule cases were slower than before. Every positive fixture starts with
 a match. Results for other token positions may differ. The change does
 not affect clean fields, so movement on those rows reflects run variation.
+
+## Concurrent decoded result hooks
+
+[Workload](hook_load.py) · [Python re and previous hook](load-before.csv) ·
+[Optimized hook](load-after.csv) · [Parity tests](../../integration/optional/test_interceptors.py)
+
+Run `python -I benchmarks/mcp/hook_load.py` with the checkout wheel from
+`67fe33a`, then repeat with `--native-only` and the candidate wheel.
+Apple M2, CPython 3.12.11, CPEX 0.1.4, Rust release builds. The reference
+replaces string matching with CPython's ASCII case-insensitive `re` inside
+the same CPEX post-hook traversal. Both use `DEMO-[0-9]{6}`, the same
+marker, residual checks and concatenation policy. Results are for this
+synthetic policy and exclude gateway dispatch, transport and serialization.
+
+Each row uses a fresh process, 1 or 4 worker threads sharing one plugin,
+5 warmups per worker and 100 measured calls total. Times are per-call
+microseconds. CPU is total worker thread CPU per call. Throughput and CPU
+include output checks. Peak RSS covers the entire process including imports
+and fixtures. Tiny requests can run serially within a Python timeslice even
+with four workers. These are closed-loop tests with no queueing model.
+
+| Bytes | Workers | Fixture | re p50 µs | Previous p50 µs | Candidate p50 µs | Candidate p99 µs |
+|---:|---:|---|---:|---:|---:|---:|
+| 256 | 4 | dense | 10.67 | 73.33 | 5.12 | 9.00 |
+| 1048576 | 1 | clean | 3810.69 | 51.33 | 34.35 | 38.92 |
+| 1048576 | 1 | sparse | 8597.83 | 216.04 | 183.90 | 259.42 |
+| 1048576 | 4 | dense | 31455.29 | 581.54 | 578.83 | 1795.67 |
+| 1048576 | 4 | split | 30719.21 | 577.27 | 345.71 | 398.17 |
+| 1048576 | 4 | escaped | 47215.23 | 3668.38 | 3500.31 | 3642.17 |
+
+The scanner borrows complete fields and combines replacement and finalization
+in one native call. Fields up to 256 bytes avoid a GIL release and reacquire.
+All 20 medians fell in this run. Two p99s rose, including four-worker dense
+1 MiB from 1111.88 to 1795.67 µs. A single run of 100 calls is a noisy tail
+estimate. Inspect the CSV for CPU, throughput and memory tradeoffs.
+
+Sparse and dense place 1 and 32 hits per KiB (1 and 20 at 256 bytes).
+Clean, sparse and dense end in a near miss. Split and escaped require
+denial for a token spanning two text blocks or hidden in a JSON escape.
+All 6,000 measured verdicts and outputs matched the fixtures, including
+unchanged near misses and no released denied results. This checks emitted
+results after execution. Request-side zero-byte checks are separate.

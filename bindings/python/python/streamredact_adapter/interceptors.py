@@ -24,10 +24,6 @@ class ToolPolicy:
             raise ValueError("join_text_blocks must be boolean")
         self.join_text_blocks = join_text_blocks
         self.policy = AgentPolicy(Scanner(patterns, []))
-        self._redactor()
-
-    def _redactor(self):
-        return self.policy.scanner.redactor(replacement=b"[REDACTED]")
 
     def check(self, value):
         for field in _json_fields(value):
@@ -40,13 +36,11 @@ class ToolPolicy:
         if isinstance(value, str):
             # A negative scan already verifies plain strings. JSON-shaped text
             # still needs the embedded-document check even without a raw hit.
-            raw = value.encode()
-            if self.policy.scanner.scan_chunks([raw]) is None:
+            output = self.policy.scanner._mask_tool(value.encode())
+            if output is None:
                 if value.lstrip().startswith(("{", "[", '"')):
                     self.check(value)
                 return value
-            stream = self._redactor()
-            output = stream.push(raw) + stream.finish()
             # A leading marker is never a JSON array. Recheck the exact bytes
             # for residual matches without raising a JSON syntax exception.
             if output.startswith(b"[REDACTED]"):

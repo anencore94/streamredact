@@ -47,7 +47,7 @@ require incompatible versions of rich. Use the [ContextForge plugin](mcp-gateway
 inside a compatible gateway. For raw JSON and SSE use the native Go relay.
 
 Run `python -I integration/optional/test_interceptors.py` against the installed
-wheel. Six handler tests, five Python SDK tests and five CPEX tests passed on Python 3.12. External SEP host
+wheel. Seven handler tests, five Python SDK tests and five CPEX tests passed on Python 3.12. External SEP host
 interoperability remains unverified. See the [hook measurements](../benchmarks/mcp/README.md#decoded-hook-comparison).
 
 ## Python SDK client

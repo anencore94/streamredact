@@ -154,7 +154,7 @@ assert scanner.scan_chunks([b"demo-", b"123456!"]) == (0, 0, 11)
 assert scanner.scan_chunks([b"ordinary text"]) is None
 ```
 
-Compile the policy once and reuse it. Each `scan_chunks` call scans one logical field from its complete sequence of chunks. The scanner returns the first hit as `(rule_index, start_byte, end_byte)`, with a zero-based rule index and an exclusive end. If multiple rules match at the same start byte, declaration order breaks the tie. The Python binding releases the GIL during the scan.
+Compile the policy once and reuse it. Each `scan_chunks` call scans one logical field from its complete sequence of chunks. The scanner returns the first hit as `(rule_index, start_byte, end_byte)`, with a zero-based rule index and an exclusive end. If multiple rules match at the same start byte, declaration order breaks the tie. The checkout keeps the GIL for a single chunk of at most 256 bytes to avoid thread handoff overhead. Larger or multi-chunk scans release the GIL.
 
 ### Scan a field as chunks arrive
 
