@@ -137,6 +137,27 @@ class MCPDiscovery(unittest.IsolatedAsyncioTestCase):
             await dispatch(json.dumps({"k": embedded}))
         self.assertEqual(len(calls), before)
 
+    async def test_argument_handoff_and_prefix_boundary(self):
+        from streamredact_adapter.litellm_mcp import LiteLLMTools
+
+        guard = LiteLLMTools([r"\bDEMO-123456\b"])
+        scanner = guard.tools.policy.scanner
+        for size in (32767, 32768, 32769, 1 << 20):
+            for end in (255, 256, 257):
+                head = " " * (end - len("DEMO-123456")) + "DEMO-123456"
+                for neighbor, blocked in (("x", False), ("_", False), ("!", True), ("한", True)):
+                    raw = (head + neighbor).ljust(size)
+                    self.assertEqual(scanner._blocked_tool_input(raw, False), blocked)
+            for tag, blocked in ((r"DEMO-12345\u0036", True), (r"DEMO-12345\u0058", False)):
+                raw = (r'{"note":"\uD55C ' + tag + '"}').ljust(size)
+                if blocked:
+                    with self.assertRaises(ValueError):
+                        scanner._inspect_tool_object(raw)
+                else:
+                    decoded, pending = scanner._inspect_tool_object(raw)
+                    self.assertEqual(decoded, json.loads(raw))
+                    self.assertEqual(pending, [])
+
     async def test_wide_tool_input_preserves_checked_fields(self):
         from mcp.types import CallToolResult, TextContent
         from streamredact_adapter.agent import _audit_context

@@ -14,6 +14,21 @@ class TestMatrix(unittest.TestCase):
                 left, right = (matrix.read(matrix.HERE / f"{name}.csv", 200) for name in (a, b))
                 self.assertEqual(left.keys(), right.keys())
 
+    def test_latency_archive(self):
+        cases = {"varied": (16384, 4, 4096), "transition": (16384, 4, 4096),
+                 "early": (1048576, 4, 512), "integer": (1048576, 1, 512)}
+        for build in ("before", "after"):
+            remaining = {(i, engine, case) for i in range(6)
+                         for engine in ("installed", "orjson") for case in cases}
+            with (matrix.HERE / "unicode-tools" / "latency" / f"{build}.csv").open() as source:
+                for row in csv.DictReader(source):
+                    case = row["case"]
+                    remaining.remove((int(row["repeat"]), row["engine"], case))
+                    self.assertEqual(tuple(int(row[k]) for k in ("bytes", "workers", "samples")), cases[case])
+                    self.assertEqual(row["decision"], "deny" if case == "early" else "allow")
+                    self.assertTrue(0 < float(row["p50"]) <= float(row["p95"]) <= float(row["p99"]))
+            self.assertFalse(remaining)
+
     def test_unicode_comparisons(self):
         for order in ("forward", "reverse"):
             for suite, workload, samples in (("irregular", "irregular-installed", 128),

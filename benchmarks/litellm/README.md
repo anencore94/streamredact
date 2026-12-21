@@ -768,3 +768,32 @@ and [reverse orjson](unicode-tools/reverse/regular-orjson.csv) before
 extrapolating to a different workload. All 90,432 timed decisions across
 the original and irregular workloads matched the fixtures. Every denied
 request produced zero tool executions.
+
+### Concurrent tool arguments
+
+Four Python workers used to hand off the GIL twice in succession for a
+short Chat tool argument. The raw check and native object inspection now
+each keep the GIL through 32 KiB. Larger arguments release it for the
+full scan. A raw match ending strictly inside the first 256 bytes can
+deny immediately because its right neighbor is known. Every other large
+request still takes the full inspection path.
+
+These are medians of six runs on the M2 using LiteLLM 1.115.0.dev1.
+Each run used 4,096 decisions per 16 KiB case and 512 per 1 MiB case.
+The valid-input orjson control alternated order with the installed
+adapter. For each build the table shows the installed adapter's median
+of run-level p99 values in microseconds and its median calls per second.
+
+| Input | Workers | [Previous p99](unicode-tools/latency/before.csv) | [New p99](unicode-tools/latency/after.csv) | Previous calls/s | New calls/s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 16 KiB varied escapes | 4 | 174.19 | 34.65 | 30,040 | 37,133 |
+| 16 KiB repeated then varied escapes | 4 | 876.88 | 30.90 | 30,885 | 44,248 |
+| 1 MiB early denial | 4 | 239.23 | 0.92 | 285,101 | 1,145,949 |
+| 1 MiB integer control | 1 | 150.44 | 156.36 | 6,345 | 6,352 |
+
+Run `python -Es benchmarks/litellm/mcp_latency.py` with each installed wheel
+(start with ec47894). These in-process timings include the LiteLLM converter
+on allowed calls. They exclude network and queueing before a worker starts
+a call. Holding the GIL can delay unrelated Python threads, especially for
+expensive policies. The integer control had slightly higher p99. Early
+denial stops after the prefix and cannot establish full-body throughput.

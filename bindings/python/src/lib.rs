@@ -23,6 +23,19 @@ fn inspect_field<T: Ungil>(py: Python<'_>, size: usize, run: impl FnOnce() -> T 
     if size <= 256 { run() } else { py.detach(run) }
 }
 
+// Small Chat tool arguments otherwise hand the GIL off twice in quick
+// succession, once for raw inspection and once for decoded fields.
+// Keep this bound local to tool arguments. Larger inputs still detach.
+const INLINE_ARGUMENT: usize = 32 * 1024;
+
+fn inspect_argument<T: Ungil>(py: Python<'_>, size: usize, run: impl FnOnce() -> T + Ungil) -> T {
+    if size <= INLINE_ARGUMENT {
+        run()
+    } else {
+        py.detach(run)
+    }
+}
+
 fn hit_tuple(hit: Hit) -> HitTuple {
     (hit.rule, hit.start, hit.end)
 }
@@ -166,7 +179,18 @@ impl Scanner {
     }
 
     fn _blocked_tool_input(&self, py: Python<'_>, text: &str, probe: bool) -> bool {
-        inspect_field(py, text.len(), || {
+        // A match ending before the cut has real right context even for
+        // word boundaries. A miss or a hit touching the cut proves nothing.
+        let bytes = text.as_bytes();
+        if bytes.len() > INLINE_ARGUMENT
+            && self
+                .0
+                .first_match(&bytes[..256])
+                .is_some_and(|hit| hit.end < 256)
+        {
+            return true;
+        }
+        inspect_argument(py, text.len(), || {
             self.0.first_match(text.as_bytes()).is_some()
                 || (probe && tool_arguments::blocked_prefix(&self.0, text))
         })
@@ -179,7 +203,7 @@ impl Scanner {
         py: Python<'py>,
         raw: &str,
     ) -> PyResult<Option<CheckedArgs<'py>>> {
-        let fields = inspect_field(py, raw.len(), || {
+        let fields = inspect_argument(py, raw.len(), || {
             let Some(object) = tool_arguments::scalar_object(raw) else {
                 return Ok(None);
             };
