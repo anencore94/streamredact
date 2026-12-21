@@ -17,5 +17,7 @@ forge="$stage/forge/bin/python"
 "$sdk" -I examples/mcp/smoke.py "$stage/relay"
 "$sdk" -I integration/optional/test_mcp_session.py "$stage/relay"
 "$forge" -I integration/optional/test_mcp_client.py
+(cd integration/optional/interceptorhost && go build -mod=readonly -o "$stage/interop" .)
+"$forge" -I integration/optional/test_mcp_go.py "$stage/interop"
 "$forge" -I integration/optional/test_contextforge.py
 "$forge" -I integration/optional/test_contextforge_live.py
