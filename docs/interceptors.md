@@ -2,8 +2,7 @@
 
 Development checkout. This in-process adapter implements a narrow subset of
 the [experimental SEP-2624 proposal](https://github.com/modelcontextprotocol/experimental-ext-interceptors/blob/main/docs/sep.md).
-The core handlers have no dependency on CPEX, LiteLLM or an MCP SDK. The adapter does not negotiate
-capabilities, serve a transport or implement a full interceptor host.
+The core handlers have no dependency on CPEX, LiteLLM or an MCP SDK. For SDK discovery over HTTP, see the [optional extension](#python-sdk-extension).
 
 Install the checkout with `python -m pip install ./bindings/python`. Register
 the two methods with a trusted local host and pass their decoded params to
@@ -85,8 +84,7 @@ tools whose output schemas permit the replacement text.
 
 The [loopback test](../integration/optional/test_mcp_client.py) counts POSTs
 and body bytes after discovery, then mixes allowed, denied and masked calls
-on one client. It exercises the Python SDK over Streamable HTTP. Independent
-SEP-2624 extension negotiation remains unverified.
+on one client. It exercises the Python SDK over Streamable HTTP. The middleware works independently of the draft extension.
 
 ## Python SDK server
 
@@ -149,3 +147,31 @@ result. Apply separate logging and notification controls. Keep transport
 size limits and authentication in place. This example targets the provisional
 SDK 2.4.0 middleware interface. The [HTTP and in-process tests](../integration/optional/test_mcp_client.py)
 exercise both placements.
+
+## Python SDK extension
+
+When a host already routes interceptor events, register the two draft
+methods on a **trusted policy service** using the checkout and `mcp==2.4.0`.
+
+```python
+from mcp.server.mcpserver import MCPServer
+from streamredact_adapter.mcp_extension import InterceptorExtension
+
+policy = MCPServer("policy", extensions=[InterceptorExtension([r"DEMO-[0-9]{6}"])])
+app = policy.streamable_http_app(stateless_http=True, json_response=True)
+```
+
+The service advertises `io.modelcontextprotocol/interceptors` with
+`supportedEvents: ["tools/call"]`. Registration alone does **not** intercept
+any tool. A trusted host must discover both hooks via `interceptors/list`,
+invoke validation via `interceptor/invoke`, dispatch only on explicit
+`valid: true`, then invoke mutation and return only its resulting payload.
+Stop on missing capabilities, missing hooks, timeout, error or malformed
+decisions. Keep the policy service local or separately authenticate and
+protect its transport. It receives the original arguments and results.
+The zero-byte guarantee concerns denied requests to the target tool.
+
+The [two-service test](../integration/optional/test_mcp_client.py) uses
+the Python SDK over loopback HTTP for discovery, denial, masking and an
+unsupported result. It uses the same method declarations on both sides.
+Compatibility with independent implementations of the draft remains unverified.

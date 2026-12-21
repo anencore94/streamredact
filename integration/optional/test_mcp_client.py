@@ -14,8 +14,8 @@ from streamredact_adapter.interceptors import Interceptors
 
 
 @contextmanager
-def service(middleware=None):
-    server = MCPServer("reader", middleware=middleware)
+def service(middleware=None, extensions=None):
+    server = MCPServer("reader", middleware=middleware, extensions=extensions)
     calls = []
     posts = []
 
@@ -65,6 +65,43 @@ def service(middleware=None):
 
 
 class ClientTests(unittest.IsolatedAsyncioTestCase):
+    async def test_extension_http(self):
+        from streamredact_adapter.mcp_extension import INVOKE, LIST, Envelope, InterceptorExtension
+
+        extension = InterceptorExtension([r"DEMO-[0-9]{6}"])
+        with service(extensions=[extension]) as (url, _, _), service() as (target, posts, calls):
+            async with Client(url) as policy, Client(target) as tool:
+                self.assertEqual(policy.server_capabilities.extensions[extension.identifier],
+                                 {"supportedEvents": ["tools/call"]})
+                result = await policy.request(LIST, Envelope(event="tools/call"))
+                check, mask = result.interceptors
+                self.assertFalse(check["failOpen"] or mask["failOpen"])
+
+                async def dispatch(path):
+                    args = {"name": "read", "arguments": {"path": path}}
+                    decision = await policy.request(INVOKE, Envelope(
+                        name=check["name"], phase="request", event="tools/call",
+                        payload={"method": "tools/call", "params": args}))
+                    if decision.valid is not True:
+                        return None
+                    reply = await tool.call_tool(**args)
+                    return await policy.request(INVOKE, Envelope(
+                        name=mask["name"], phase="response", event="tools/call",
+                        payload=reply.model_dump(by_alias=True, exclude_none=True)))
+
+                start = len(posts)
+                self.assertIsNone(await dispatch("DEMO-123456"))
+                self.assertEqual(posts[start:], [])
+                self.assertEqual(calls, [])
+                safe = await dispatch("secret")
+                self.assertTrue(safe.modified)
+                self.assertEqual(safe.payload["content"][0]["text"], "found [REDACTED]")
+                self.assertNotIn("DEMO-", safe.model_dump_json())
+                with self.assertRaises(MCPError) as error:
+                    await dispatch("embedded")
+                self.assertIn("Interceptor failed", str(error.exception))
+                self.assertNotIn("DEMO-", str(error.exception))
+
     async def test_server_middleware_protects_unmodified_client(self):
         hooks = Interceptors([r"DEMO-[0-9]{6}"])
         with service([hooks.server_middleware]) as (url, posts, calls):
