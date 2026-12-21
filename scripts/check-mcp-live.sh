@@ -16,5 +16,6 @@ forge="$stage/forge/bin/python"
 (cd "$(cat dist/native/bundle-path)/go" && go build -tags streamredact_native -o "$stage/relay" ./cmd/streamredact-mcp)
 "$sdk" -I examples/mcp/smoke.py "$stage/relay"
 "$sdk" -I integration/optional/test_mcp_session.py "$stage/relay"
+"$forge" -I integration/optional/test_mcp_client.py
 "$forge" -I integration/optional/test_contextforge.py
 "$forge" -I integration/optional/test_contextforge_live.py
