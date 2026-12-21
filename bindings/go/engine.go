@@ -42,6 +42,7 @@ type Engine struct {
 // Implemented only by the optional tagged build. Never choose a backend
 // from request data or retry a failed scan on the other backend.
 type nativeWorker interface {
+	single([]byte) (*Hit, error)
 	begin() error
 	push(context.Context, []byte) error
 	finish() (*Hit, error)
@@ -276,7 +277,7 @@ func (f *Field) Finish() (*Hit, error) {
 		if err := f.ctx.Err(); err != nil {
 			return nil, f.discard(err)
 		}
-		if hit != nil && (hit.Family < 0 || hit.Family > 2 || hit.Rule < 0 || hit.Start < 0 || hit.Start >= hit.End || hit.End > f.length) {
+		if invalidHit(hit, f.length) {
 			return nil, f.discard(nil)
 		}
 		f.worker = nil
@@ -321,8 +322,41 @@ func (f *Field) Close() error {
 	return err
 }
 
+func invalidHit(hit *Hit, length int) bool {
+	return hit != nil && (hit.Family < 0 || hit.Family > 2 || hit.Rule < 0 || hit.Start < 0 || hit.Start >= hit.End || hit.End > length)
+}
+
+func (e *Engine) single(ctx context.Context, data []byte) (*Hit, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	var w *worker
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-e.done:
+		return nil, ErrUnavailable
+	case w = <-e.pool:
+	}
+	defer func() { e.pool <- w }()
+	hit, err := w.native.single(data)
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if invalidHit(hit, len(data)) {
+		return nil, ErrUnavailable
+	}
+	return hit, nil
+}
+
 // ScanChunks treats all chunks as one logical field.
 func (e *Engine) ScanChunks(ctx context.Context, chunks ...[]byte) (*Hit, error) {
+	if e != nil && len(e.native) > 0 && len(chunks) == 1 && len(chunks[0]) <= chunkSize {
+		return e.single(ctx, chunks[0])
+	}
 	f, err := e.Begin(ctx)
 	if err != nil {
 		return nil, err

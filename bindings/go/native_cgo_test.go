@@ -134,3 +134,37 @@ func TestNativeAndWasmBoundaries(t *testing.T) {
 	}
 	t.Log("144 native/WASM verdict and byte-range comparisons passed")
 }
+
+func TestNativeSingleField(t *testing.T) {
+	ctx := context.Background()
+	for _, config := range []string{policy, `{"dlp_patterns":["DEMO-[0-9]{6}\\b","4[0-9]{15}"],"dlp_luhn":[1],"dlp_proximity":[["account","transfer",4]]}`} {
+		e, err := NewNative(ctx, []byte(config), 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { e.Close() })
+		for _, size := range []int{0, 1, 256, 16384, 32768, chunkSize - 1, chunkSize, chunkSize + 1} {
+			for _, token := range []string{"", "DEMO-123456", "DEMO-1234567", "account -> transfer", "4111111111111111", "4111111111111119", "def cost(n): return n*137+1234567", "def estimate_quota(units): return units * 137 + 1234567"} {
+				data := bytes.Repeat([]byte(" "), size)
+				copy(data[max(0, size-len(token)):], token)
+				split := max(0, len(data)-5)
+				expected, err := e.ScanChunks(ctx, data[:split], data[split:])
+				if err != nil {
+					t.Fatal(err)
+				}
+				got, err := e.ScanChunks(ctx, data)
+				if err != nil || !reflect.DeepEqual(got, expected) {
+					t.Fatalf("%d bytes, %q: got %v %v, expected %v", size, token, got, err, expected)
+				}
+			}
+		}
+		canceled, cancel := context.WithCancel(ctx)
+		cancel()
+		if hit, err := e.ScanChunks(canceled, []byte("ok")); hit != nil || !errors.Is(err, context.Canceled) {
+			t.Fatal("allowed canceled field")
+		}
+		if hit, err := e.ScanChunks(ctx, nil); hit != nil || err != nil {
+			t.Fatal("empty field", err)
+		}
+	}
+}
