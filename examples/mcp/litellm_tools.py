@@ -56,6 +56,17 @@ async def main():
             raise AssertionError("unexpected Responses dispatch or result")
         print("Responses", call["call_id"], result.content[0].text)
 
+        definitions = await guard.load_message_tools(session)
+        if definitions[0]["name"] != name or "input_schema" not in definitions[0]:
+            raise AssertionError("unexpected Messages catalog")
+        block = {"type": "tool_use", "id": "tool_demo", "name": name, "input": {"query": "ticket"}}
+        message = {"type": "message", "role": "assistant", "stop_reason": "tool_use", "content": [block]}
+        result = await guard.call_message_tool(
+            session, message, tool_use_id="tool_demo", expected_name="lookup")
+        if executed != ["DEMO-12345X", "public", "ticket"] or result.content[0].text != "found [REDACTED]":
+            raise AssertionError("unexpected Messages dispatch or result")
+        print("Messages", block["id"], result.content[0].text)
+
 
 if __name__ == "__main__":
     asyncio.run(main())

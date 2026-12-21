@@ -79,7 +79,14 @@ def responses_turn(raw, count):
                                     error=None, incomplete_details=None)
 
 
-def run(guard, size, kind, workers, responses=None, count=1):
+def message_turn(raw):
+    from anthropic.types import Message, ToolUseBlock
+
+    block = ToolUseBlock(id="chosen", type="tool_use", name="read", input=json.loads(raw))
+    return Message.model_construct(type="message", role="assistant", stop_reason="tool_use", content=[block])
+
+
+def run(guard, size, kind, workers, responses=None, count=1, messages=None):
     raw, deny = fixture(size, kind)
     expected = ("read", json.loads(raw))
 
@@ -90,6 +97,8 @@ def run(guard, size, kind, workers, responses=None, count=1):
     request = {"type": "function", "function": {"name": "read", "arguments": raw}}
     if responses:
         turn = responses_turn(raw, count)
+    elif messages:
+        turn = message_turn(raw)
     barrier = threading.Barrier(workers, timeout=60)
 
     async def measure():
@@ -106,6 +115,8 @@ def run(guard, size, kind, workers, responses=None, count=1):
                 if responses:
                     response = turn.model_dump(mode="python") if responses == "dump" else turn
                     result = await guard.call_response_tool(sink, response, call_id="chosen", expected_name="read")
+                elif messages:
+                    result = await guard.call_message_tool(sink, turn, tool_use_id="chosen", expected_name="read")
                 else:
                     result = await guard.call_openai_tool(sink, request)
             except PermissionError as error:
@@ -142,7 +153,11 @@ if __name__ == "__main__":
                         help="replace only the argument decoder in this synthetic process")
     parser.add_argument("--responses", choices=("direct", "dump"),
                         help="select a Responses call directly or after a full SDK model_dump")
+    parser.add_argument("--messages", choices=("snapshot", "json", "orjson"),
+                        help="compare private input copies of a decoded Messages tool_use block")
     args = parser.parse_args()
+    if args.messages and (args.responses or args.decoder != "installed"):
+        parser.error("--messages takes a decoded input and cannot use --responses or --decoder")
     cases = ("clean", "late", "escapes", "newlines", "dense", "nested", "integer", "unicode", "early")
     if args.scalars:
         cases += ("flags", "flags-late", "float", "nested-last")
@@ -151,9 +166,26 @@ if __name__ == "__main__":
     guard = LiteLLMTools([r"DEMO-[0-9]{6}"])
     writer = csv.writer(sys.stdout, lineterminator="\n")
     extra = ["selection", "output_items"] if args.responses else []
+    if args.messages:
+        extra = ["snapshot"]
     writer.writerow(extra + ["bytes", "case", "workers", "decision", "samples", "p50_us", "p95_us", "p99_us",
                      "cpu_us", "calls_s", "cumulative_rss_mib"])
     with ExitStack() as stack:
+        if args.messages in ("json", "orjson"):
+            # Isolate copying costs on the same finite, valid SDK input.
+            from unittest.mock import patch
+            from streamredact_adapter import litellm_mcp
+
+            if args.messages == "orjson":
+                import orjson
+
+                def round_trip(value, seen):
+                    return orjson.loads(orjson.dumps(value))
+            else:
+                def round_trip(value, seen):
+                    return json.loads(json.dumps(value, ensure_ascii=False, allow_nan=False))
+
+            stack.enter_context(patch.object(litellm_mcp, "_snapshot", round_trip))
         if args.decoder == "orjson":
             # Valid fixtures with unique keys only. Never use this substitution
             # for untrusted data because it removes duplicate-key rejection.
@@ -165,8 +197,10 @@ if __name__ == "__main__":
             stack.enter_context(patch.object(litellm_mcp, "_load_json", orjson.loads))
         for count in ((1, 32) if args.responses else (1,)):
             prefix = [args.responses, count] if args.responses else []
+            if args.messages:
+                prefix = [args.messages]
             for size in (256, 1 << 20):
                 for kind in cases:
                     for workers in (1, 4):
-                        writer.writerow(prefix + run(guard, size, kind, workers, args.responses, count))
+                        writer.writerow(prefix + run(guard, size, kind, workers, args.responses, count, args.messages))
                         sys.stdout.flush()

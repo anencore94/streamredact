@@ -25,7 +25,11 @@ Run `python -I examples/mcp/litellm_tools.py` in the installed environment.
 For [Responses](docs/interceptors.md#openai-responses-and-mcp), call
 `load_response_tools` for discovery and `call_response_tool` with the
 completed turn, authorized `call_id` and `expected_name`. Never dispatch
-a delta. Do not retry a failed tool result or forward the unguarded catalog.
+a delta. For [Anthropic Messages](docs/interceptors.md#anthropic-messages-and-mcp),
+use `load_message_tools`, consume SDK streams with `completed_tool_message`
+or `completed_tool_message_async`, then pass the authorized `tool_use_id`
+and `expected_name` to `call_message_tool`. Do not retry a failed tool result
+or forward an unguarded catalog.
 
 ## Choose the output contract first
 

@@ -501,3 +501,42 @@ path had higher throughput in 70/72 cases. The two losses were both
 four-worker, single-item, 1 MiB cases. Late escaped denial went from
 11,583 to 11,516 calls/s and repeated newlines from 9,795 to 9,757.
 These are single-run measurements with 200 samples per case.
+
+## Messages input copies
+
+The [Anthropic Messages adapter](../../docs/interceptors.md#anthropic-messages-and-mcp)
+receives an SDK tool block with an already decoded input. To isolate
+the cost of owning that input, the [harness](mcp_arguments.py) changes
+only the copy operation in a fresh process. It compares a [private copy
+of dictionaries and lists](messages-snapshot.csv) with encoding and
+decoding the same valid values using [Python json](messages-json.csv)
+or [orjson 3.13.0](messages-orjson.csv).
+
+```sh
+python -I benchmarks/litellm/mcp_arguments.py --scalars --messages snapshot
+python -I benchmarks/litellm/mcp_arguments.py --scalars --messages orjson
+python -I benchmarks/litellm/mcp_arguments.py --scalars --messages json
+```
+
+This run used the M2 setup above and Anthropic Python 2.23.0. Each
+process ran 52 cases with 200 timed calls each. Sizes refer to the
+original serialized argument. The SDK object is prepared once per
+case and reused. The private copy shares immutable strings, so repeated
+calls can benefit from cached UTF-8. Timing includes tool selection,
+input checks, LiteLLM's converter, an in-memory tool and result handling.
+It excludes stream validation, the initial SDK decode, transport and
+any final serialization by an MCP client.
+
+| One worker, p50 in µs | json | orjson | Container copy |
+| --- | ---: | ---: | ---: |
+| 256 B clean | 14.04 | 11.50 | 11.38 |
+| 256 B late denial | 5.71 | 3.50 | 3.75 |
+| 1 MiB clean | 3,163.38 | 332.52 | 24.42 |
+| 1 MiB nested object at end | 3,149.56 | 332.54 | 25.67 |
+| 1 MiB late denial | 3,153.48 | 322.96 | 16.29 |
+
+The private copy had higher throughput than json in 52/52 cases and
+orjson in 39/52. All 13 losses to orjson were small inputs. All
+31,200 timed calls agreed on the expected verdict, with no execution
+on denied inputs. The adapter separately rejects non-JSON types,
+aliases and cycles. Those inputs are outside this timing comparison.

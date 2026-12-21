@@ -11,6 +11,7 @@ import httpx
 import httpx2
 import openai
 
+from streamredact_adapter.messages import MessageNotCompleted, completed_tool_message, completed_tool_message_async
 from streamredact_adapter.responses import ResponseNotCompleted, completed_response, completed_response_async
 # Import only the loopback fixtures from the checkout. The adapter comes
 # from the installed wheel, including when the test runs with python -I.
@@ -157,6 +158,46 @@ class MCPDiscovery(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(calls, [("lookup", {"path": "ok"})])
         self.assertEqual(result.content[0].text, "found [REDACTED]")
 
+    async def test_message_input_ownership(self):
+        from mcp.types import CallToolResult, TextContent
+        from streamredact_adapter.litellm_mcp import LiteLLMTools
+
+        tools = LiteLLMTools([r"DEMO-[0-9]{6}"])
+        data = {"values": [{"ok": True, "n": -7, "ratio": 0.5, "page": None, "path": "safe"}]}
+        calls = []
+
+        class Session:
+            async def call_tool(self, name, arguments):
+                data["values"][0]["path"] = "DEMO-123456"
+                calls.append((name, arguments))
+                return CallToolResult(content=[TextContent(type="text", text="ok")])
+
+        async def dispatch(args, key="call", name="lookup"):
+            item = {"type": "tool_use", "name": "lookup", "id": "call", "input": args}
+            message = {"type": "message", "role": "assistant", "stop_reason": "tool_use",
+                       "content": [{"type": "text", "text": "ok"},
+                                   {"type": "tool_use", "id": "other", "name": "write", "input": {}}, item]}
+            return await tools.call_message_tool(Session(), message, tool_use_id=key, expected_name=name)
+
+        alias = []
+        cycle = []
+        cycle.append(cycle)
+        for args in ({"x": cycle}, {"a": alias, "b": alias}, {1: "ok"}, {"n": float("nan")},
+                     {"x": [float("inf")]}, {"a": ("x",)}, {"DEMO-123456": None}, "{}", None):
+            with self.assertRaisesRegex(PermissionError, "^Tool request denied$"):
+                await dispatch(args)
+        with self.assertRaises(PermissionError):
+            await dispatch(data, "wrong")
+        with self.assertRaises(PermissionError):
+            await dispatch(data, "other")
+        with self.assertRaises(PermissionError):
+            await dispatch(data, name="other")
+        self.assertEqual(calls, [])
+        expected = json.loads(json.dumps(data))
+        await dispatch(data)
+        self.assertEqual(calls, [("lookup", expected)])
+        self.assertNotEqual(expected, data)
+
     async def test_cancellation_is_not_retried_or_treated_as_a_policy_error(self):
         from streamredact_adapter.litellm_mcp import LiteLLMTools
 
@@ -210,8 +251,51 @@ class MCPDiscovery(unittest.IsolatedAsyncioTestCase):
                         await guard.load_response_tools(client)
                 self.assertEqual(cursors, [None, "next"])
 
+                cursors.clear()
+                if mode == "ok":
+                    definitions = await guard.load_message_tools(client)
+                    self.assertEqual([t["name"] for t in definitions], ["first", "second"])
+                else:
+                    with self.assertRaisesRegex(PermissionError, "^Tool catalog denied$"):
+                        await guard.load_message_tools(client)
+                self.assertEqual(cursors, [None, "next"])
 
 class TerminalEvents(unittest.IsolatedAsyncioTestCase):
+    async def test_messages_require_a_complete_consistent_tool_turn(self):
+        event = SimpleNamespace
+        initial = event(type="tool_use", id="call", name="lookup", input={})
+        block = event(type="tool_use", id="call", name="lookup", input={"v": [1, None, True]})
+        message = event(id="m", type="message", role="assistant", stop_reason="tool_use", content=[block])
+
+        def fragment(text):
+            return event(type="content_block_delta", index=0, delta=event(type="input_json_delta", partial_json=text))
+
+        events = [event(type="message_start", message=event(id="m")),
+                  event(type="content_block_start", index=0, content_block=initial),
+                  fragment('{"v":[1,'), fragment('null,true]}'),
+                  event(type="content_block_stop", index=0),
+                  event(type="message_delta", delta=event(stop_reason="tool_use")),
+                  event(type="message_stop", message=message)]
+
+        async def stream(items):
+            for item in items:
+                yield item
+
+        self.assertIs(completed_tool_message(events), message)
+        self.assertIs(await completed_tool_message_async(stream(events)), message)
+        cases = [events[:i] for i in range(len(events))]
+        cases += [events[1:], events + [events[-1]], events + [event(type="error")],
+                  events[:4] + events[5:], events[:5] + events[6:],
+                  events[:2] + [event(type="content_block_stop", index=1)] + events[5:]]
+        for raw in ('{"v":[1,null,true]', '{"v":[true,null,true]}', '{"v":[1.0,null,true]}',
+                    r'{"v":0,"\u0076":[1,null,true]}', '{"v":NaN}', '[]'):
+            cases.append(events[:2] + [fragment(raw)] + events[4:])
+        for items in cases:
+            with self.assertRaises(MessageNotCompleted):
+                completed_tool_message(items)
+            with self.assertRaises(MessageNotCompleted):
+                await completed_tool_message_async(stream(items))
+
     async def test_incomplete_and_conflicting_streams(self):
         response = SimpleNamespace(status="completed", error=None)
         done = SimpleNamespace(type="response.completed", response=response)
@@ -367,6 +451,60 @@ class Clients(unittest.TestCase):
                                   "output": result.content[0].text}
                         reply = self.ai.responses.create(model="demo", input=[prompt, call, output])
                         self.assertEqual(reply.output_text, "public")
+                        sent = json.dumps(self.provider.bodies[-1][1])
+                        self.assertIn("found [REDACTED]", sent)
+                        self.assertNotIn("DEMO-", sent)
+
+        asyncio.run(exercise())
+
+    def test_mcp_messages_loop(self):
+        from mcp import Client
+        from optional.test_mcp_client import service
+        from streamredact_adapter.litellm_mcp import LiteLLMTools
+
+        tools = LiteLLMTools([r"DEMO-[0-9]{6}"])
+
+        async def exercise():
+            with service(tool_name="lookup") as (url, posts, calls):
+                async with Client(url) as session:
+                    catalog = await tools.load_message_tools(session)
+                    self.assertEqual([tool["name"] for tool in catalog], ["lookup"])
+                    self.assertIn("path", catalog[0]["input_schema"]["properties"])
+                    for stream in (False, True):
+                        self.provider.reply = {"arguments": r'{"path":"secre\u0074"}'}
+                        prompt = {"role": "user", "content": "lookup"}
+                        request = dict(model="demo", max_tokens=256, messages=[prompt], tools=catalog)
+                        if stream:
+                            with self.ant.messages.stream(**request) as events:
+                                message = completed_tool_message(events)
+                        else:
+                            message = self.ant.messages.create(**request)
+                        item = next(block for block in message.content if block.type == "tool_use")
+                        call = item.model_dump(exclude_none=True)
+                        wire = message.model_dump(exclude_none=True)
+                        before = self.provider.snapshot(), list(posts), list(calls)
+                        for bad in (wire | {"role": "user"}, wire | {"stop_reason": "max_tokens"},
+                                    wire | {"content": [call, call]}, wire | {"type": "message_start"},
+                                    wire | {"content": [call | {"type": "server_tool_use"}]},
+                                    wire | {"content": [call | {"toolset_name": "other"}]},
+                                    wire | {"content": [call | {"caller": {"type": "code_execution"}}]},
+                                    wire | {"content": [call | {"input": {"path": "DEMO-123456"}}]},
+                                    wire | {"content": [call | {"input": {"path": r'{"v":"DEMO-12345\u0036"}'}}]}):
+                            with self.assertRaisesRegex(PermissionError, "^Tool request denied$"):
+                                await tools.call_message_tool(
+                                    session, bad, tool_use_id=item.id, expected_name="lookup")
+                        self.assertEqual((self.provider.snapshot(), posts, calls), before)
+                        result = await tools.call_message_tool(
+                            session, message, tool_use_id=item.id, expected_name="lookup")
+                        self.assertEqual(calls, before[2] + ["secret"])
+                        self.assertEqual(result.content[0].text, "found [REDACTED]")
+                        self.provider.reply = "public"
+                        output = {"type": "tool_result", "tool_use_id": item.id, "content": result.content[0].text}
+                        reply = self.ant.messages.create(model="demo", max_tokens=256, messages=[
+                            prompt, {"role": "assistant", "content": [call]},
+                            {"role": "user", "content": [output]},
+                        ])
+                        self.assertEqual(reply.content[0].text, "public")
                         sent = json.dumps(self.provider.bodies[-1][1])
                         self.assertIn("found [REDACTED]", sent)
                         self.assertNotIn("DEMO-", sent)
