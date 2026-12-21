@@ -291,7 +291,7 @@ def _result_rule(rules, data, join):
                 if isinstance(text, str):
                     # The regular text path handles the raw field. A decoded
                     # match must deny because rewriting it could change JSON.
-                    if rules.code is None and type(text) is str and text.startswith("{"):
+                    if rules.code is None and type(text) is str and text.startswith(("{", "[", '"')):
                         hits = rules.scanner._result_rules(text)
                         if hits is not None:
                             if hits:

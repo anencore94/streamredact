@@ -202,6 +202,38 @@ class AgentPolicyTests(unittest.TestCase):
 # The paired benchmark runs AgentPolicyTests on both wheels. This private
 # native entry point exists only on the candidate wheel.
 class NativeToolVerdictTests(unittest.TestCase):
+    def test_nested_native_fields_follow_reference(self):
+        from streamredact_native.streamredact_native import _tool_string_fields
+
+        scanner = Scanner([r"DEMO-[0-9]{6}", "ALTERNATE"])
+        rng = random.Random(20261221)
+        atoms = [None, False, True, 0, -17, 123456, "", 'x"\\\n', "한글🙂", "DEMO-123456", "ALTERNATE"]
+
+        def tree(depth):
+            if depth == 0 or rng.random() < 0.4:
+                return rng.choice(atoms)
+            if rng.randrange(2):
+                return [tree(depth - 1) for _ in range(rng.randrange(4))]
+            return {key: tree(depth - 1)
+                    for key in rng.sample(["k", "q", "🙂", "ALTERNATE"], rng.randrange(4))}
+
+        for i in range(500):
+            obj = {"rows": [tree(4), tree(4)], "extra": tree(3)}
+            text = json.dumps(obj, ensure_ascii=i % 2 == 0)
+            expected = list(_json_fields(_load_json(text)))
+            self.assertEqual(_tool_string_fields(text), expected)
+            for value in (obj, obj["rows"]):
+                result = json.dumps(value, ensure_ascii=i % 2 == 0)
+                hits = []
+                for field in _json_fields(value):
+                    hit = scanner.scan_chunks([field.encode()])
+                    if hit is not None:
+                        hits.append(hit[0])
+                        break
+                self.assertEqual(scanner._result_rules(result), hits)
+                self.assertIsNone(scanner._result_rules(result[:-1]))
+            self.assertIsNone(_tool_string_fields(json.dumps(obj["rows"])))
+
     def test_dense_escape_fields_match_reference(self):
         from streamredact_native.streamredact_native import _tool_string_fields
 
@@ -264,7 +296,7 @@ class NativeToolVerdictTests(unittest.TestCase):
                             expected.append(hit[0])
                             break
                     self.assertEqual(scanner._tool_rules(name, args), expected)
-        for args in ('{"a":"x","a":"y"}', '{"a":1}', '{"a":{} }', '{"x":"DEMO-123456"}!'):
+        for args in ('{"a":"x","a":"y"}', '{"a":1.5}', '{"a":[1e2]}', '{"x":"DEMO-123456"}!'):
             self.assertIsNone(scanner._tool_rules("read_file", args))
 
 

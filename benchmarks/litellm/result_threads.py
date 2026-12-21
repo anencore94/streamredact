@@ -28,9 +28,15 @@ def decision(engine, text):
 
 
 def fixtures(size):
-    for case, unit in [("plain", "x"), ("logs", r"log\trow\n"), ("unicode", r"\u0058"), ("nested", "x")]:
-        header = '{"note":"' if case != "nested" else '{"ctx":{"note":"'
-        tail = '"}' if case != "nested" else '"}}'
+    for case, unit in [
+        ("plain", "x"), ("logs", r"log\trow\n"), ("unicode", r"\u0058"),
+        ("nested", "x"), ("blocks", "x"), ("numeric", "x"),
+    ]:
+        header, tail = {
+            "nested": ('{"ctx":{"note":"', '"}}'),
+            "blocks": ('[{"type":"text","text":"public"},{"type":"text","text":"', '"}]'),
+            "numeric": ('{"count":2,"content":[{"text":"', '"}]}'),
+        }.get(case, ('{"note":"', '"}'))
         width = size - len(header) - len(tail) - 16
         base = header + unit * (width // len(unit)) + "x" * (width % len(unit))
         texts = [base + suffix + tail for suffix in (r"DEMO-12345\u0058", r"demo-12345\u0036")]
