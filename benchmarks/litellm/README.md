@@ -4,8 +4,8 @@ An agent sends free text, calls a file tool or sends the result back to a model.
 
 | Deployment | Package | Paired comparison |
 | --- | --- | --- |
-| Python Chat proxy | Public 0.2.2 and checkout, separate jobs | Same Python proxy with and without the pre-call hook. Both installs use agent mode for tool calls and results. |
-| Supervised Chat proxy | Public 0.2.2 and checkout, separate jobs | Same supervisor with and without the hook. Each Chat wire test checks the Python serving header. A separate probe uses the same clean Messages request and configures only the guardrail differently. The baseline must be served by Rust, the guarded probe by Python with a settings reason. The Chat-only hook rejects this Messages probe before provider dispatch. |
+| Python Chat proxy | Public 0.3.0 and checkout, separate jobs | Same Python proxy with and without the pre-call hook. Both installs use agent mode for tool calls and results. |
+| Supervised Chat proxy | Public 0.3.0 and checkout, separate jobs | Same supervisor with and without the hook. Each Chat wire test checks the Python serving header. A separate probe uses the same clean Messages request and configures only the guardrail differently. The baseline must be served by Rust, the guarded probe by Python with a settings reason. The Chat-only hook rejects this Messages probe before provider dispatch. |
 | Front proxy before supervised Chat and Responses | Checkout | Direct to the supervisor versus the StreamRedact CLI in front of the same configuration. Direct control requests identify the upstream's Python route. The front proxy limits the response headers exposed to clients. |
 | Front proxy before standalone Rust Messages | Checkout | Rust gateway binary alone versus the StreamRedact CLI in front of the binary. Only the standalone gateway has the mock provider URL. It has no Python companion. The scanner in this deployment lives in the front proxy. |
 
@@ -24,7 +24,7 @@ The [GitHub Actions workflow](../../.github/workflows/litellm-routes.yml) runs s
 
 ## Reproduce locally
 
-Use a separate CPython 3.12 environment per package. Install from the repository root. For the published experiment replace the last argument with `'streamredact[litellm]==0.2.2'` and set `--package published`. Front-proxy cases require the checkout.
+Use a separate CPython 3.12 environment per package. Install from the repository root. For the published experiment replace the last argument with `'streamredact[litellm]==0.3.0'` and set `--package published`. Front-proxy cases require the checkout.
 
 ```sh
 python -m pip install --config-settings=maturin.build-args=--locked \

@@ -1,6 +1,6 @@
 # Guard tool calls at an MCP gateway
 
-Development checkout. Use the ContextForge plugin when the gateway already decoded
+Available in 0.3.0. Use the ContextForge plugin when the gateway already decoded
 tool arguments. Use the Go handler when you control the HTTP hop to one fixed
 server. Both examples use synthetic identifiers matching `DEMO-[0-9]{6}`.
 
@@ -92,13 +92,13 @@ finish before a session can be deleted. Capacity exhaustion returns 503.
 
 ## ContextForge
 
-Install the checkout in a compatible gateway environment and merge the
+Install `streamredact[contextforge]==0.3.0` in a compatible gateway environment and merge the
 [sequential entry](../examples/mcp/contextforge.yaml) into its plugin configuration.
 Enable plugins and enforce violations before tool dispatch. In a fresh Python
 3.12 environment, test the manager without installing a full gateway.
 
 ```sh
-python -m pip install './bindings/python[contextforge]'
+python -m pip install 'streamredact[contextforge]==0.3.0'
 python -I integration/optional/test_contextforge.py -v
 ```
 

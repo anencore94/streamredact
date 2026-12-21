@@ -20,7 +20,7 @@ A UI receives `ticket DEMO-12` and `3456 closed` as separate text events. A rege
 Use a fresh Python 3.10+ environment. From the repository root, run the [local example](../examples/streaming/sse_text.py). You can also save that single file as `sse_text.py` and run `python -I sse_text.py` after installing the dependencies.
 
 ```sh
-python -m pip install streamredact==0.2.2 httpx==0.28.1 httpx-sse==0.4.3
+python -m pip install streamredact==0.3.0 httpx==0.28.1 httpx-sse==0.4.3
 python -I examples/streaming/sse_text.py
 ```
 
@@ -37,7 +37,7 @@ The example uses [httpx-sse](https://github.com/florimondmanca/httpx-sse) with a
 
 ## Filter a buffered reader
 
-When EOF marks the end of one field, use `copy_from` with a Rust `BufRead` and a `Write`. This API is available in 0.2.2. For crates.io 0.2.1 use the `push` and `finish` loop above.
+When EOF marks the end of one field, use `copy_from` with a Rust `BufRead` and a `Write`. This API is available in 0.3.0. For crates.io 0.2.1 use the `push` and `finish` loop above.
 
 Run the [stdin example](../examples/filter.rs) from the repository root.
 
@@ -67,7 +67,7 @@ cargo new --quiet --vcs none "$demo/log-filter"
 cp examples/streaming/gzip_log.rs "$demo/log-filter/src/main.rs"
 (
   cd "$demo/log-filter" || exit 1
-  cargo add -q streamredact@=0.2.2 flate2@=1.1.11 || exit 1
+  cargo add -q streamredact@=0.3.0 flate2@=1.1.11 || exit 1
   { printf 'ticket DEMO-12' | gzip -c; printf '3456 closed\n' | gzip -c; } | cargo run --quiet | gzip -dc
 )
 ```
@@ -191,7 +191,7 @@ See [shared Rust streams](../examples/redact_streams.rs) and [length and CRC32 f
 ## Block before async dispatch
 
 For one plain byte field arriving in chunks, use the [async dispatch example](../examples/streaming/async_dispatch.py).
-From a checkout with Python 3.10+ and StreamRedact 0.2.2 installed, run
+From a checkout with Python 3.10+ and StreamRedact 0.3.0 installed, run
 `python -I examples/streaming/async_dispatch.py`. The example records calls locally.
 
 ```text
@@ -214,7 +214,7 @@ check all required decoded fields before dispatching anything.
 
 ## Block or rewrite binary frames
 
-With the published Python 0.2.2 wheel installed, run the [binary example](../examples/streaming/frames.py)
+With the published Python 0.3.0 wheel installed, run the [binary example](../examples/streaming/frames.py)
 from a checkout. It uses a four-byte big-endian payload length, up to 65,536 payload bytes
 and a four-byte big-endian CRC32 of the payload.
 
@@ -256,7 +256,7 @@ From a checkout with Python 3.10 or later, try the [log filter](../examples/stre
 It decodes each message before matching, so even an escaped digit counts.
 
 ```sh
-python -m pip install streamredact==0.2.2
+python -m pip install streamredact==0.3.0
 printf '%s\n' '{"level":"info","message":"ticket DEMO-\u003123456 closed"}' | python -I examples/streaming/jsonl_logs.py
 ```
 
@@ -279,7 +279,7 @@ If the receiver closes or stalls with a nonblocking write, the filter exits 2.
 Discard the incomplete last line. For zero-byte denial, validate the entire
 request before forwarding anything.
 
-With PyPI 0.2.2 installed, `python -I integration/optional/test_jsonl_logs.py`
+With PyPI 0.3.0 installed, `python -I integration/optional/test_jsonl_logs.py`
 passed five tests on Python 3.10 and 3.12. Three-byte writes preserved the
 entire UTF-8 record. Closed and full sockets returned 2 with one diagnostic
 under both standard and unbuffered Python output.

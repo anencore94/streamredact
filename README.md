@@ -12,12 +12,12 @@ A log producer already has the message. Filter it there and encode the result on
 
 Apple M2, synthetic inputs. Compare within each row. Both Python paths mask the same late match and produce identical JSON bytes. The Go row measures an allow decision on a supported SDK request. Reading the fields directly reduced Go heap allocations from 6,029,092 to 3,993 bytes per check. This excludes Rust allocations, final serialization and network time. [See the trade-offs and raw samples](benchmarks/json-placement.md).
 
-- **Already receiving JSON?** [Redact a path in flight](docs/json-stream.md) in the Rust development checkout. No full object tree or document reserialization. For a 1 MiB late match at 8 KiB reads, the [wire benchmark](benchmarks/json-stream/README.md) measured 0.295 ms versus 0.638 ms with serde_json. With frequent escaped newlines the same comparison took 0.991 ms versus 2.369 ms. For SSE, [decode events first](docs/json-and-media.md).
+- **Already receiving JSON?** [Redact a path in flight](docs/json-stream.md) in Rust or Python 0.3.0. No full object tree or document reserialization. For a 1 MiB late match at 8 KiB reads, the [wire benchmark](benchmarks/json-stream/README.md) measured 0.295 ms versus 0.638 ms with serde_json. With frequent escaped newlines the same comparison took 0.991 ms versus 2.369 ms. For SSE, [decode events first](docs/json-and-media.md).
 - **Need zero provider bytes on denial?** [Hold the entire request until it passes](docs/stream-redaction.md#block-before-async-dispatch). Streaming output cannot be recalled.
 
-**[Try it in your browser](https://anencore94.github.io/streamredact/)** · [Download offline (0.2.2)](https://github.com/anencore94/streamredact/releases/download/v0.2.2/stream-lab.html) · [Demo walkthrough](docs/stream-lab.md) · [README for coding agents](README.agent.md) · [Rust API](docs/stream-redaction.md) · MIT
+**[Try it in your browser](https://anencore94.github.io/streamredact/)** · [Download offline (0.3.0)](https://github.com/anencore94/streamredact/releases/download/v0.3.0/stream-lab.html) · [Demo walkthrough](docs/stream-lab.md) · [README for coding agents](README.agent.md) · [Rust API](docs/stream-redaction.md) · MIT
 
-**0.2.2** · [PyPI](https://pypi.org/project/streamredact/0.2.2/) · [crates.io](https://crates.io/crates/streamredact/0.2.2) · [Changelog](CHANGELOG.md) · [Run a three-route LiteLLM pilot](docs/rollout.md#repeat-a-local-rollout)
+**0.3.0** · [PyPI](https://pypi.org/project/streamredact/0.3.0/) · [crates.io](https://crates.io/crates/streamredact/0.3.0) · [Changelog](CHANGELOG.md) · [Run a three-route LiteLLM pilot](docs/rollout.md#repeat-a-local-rollout)
 
 **Working with images or audio?** [Mask a ticket in a PNG and mute one spoken digit in a WAV](examples/media/README.md). The optional offline adapters use OCR coordinates and word timestamps to edit the files. For text-only exports, [filter a support summary or live captions](docs/json-and-media.md).
 
@@ -28,7 +28,7 @@ Try **Log line** in the [interactive lab](https://anencore94.github.io/streamred
 Use Python 3.10+ in a virtual environment. For Rust, follow the [runnable Cargo quickstart](CRATE.md#try-it-in-a-new-project).
 
 ```sh
-python -m pip install 'streamredact==0.2.2'
+python -m pip install 'streamredact==0.3.0'
 printf 'ticket DEMO-123456 closed' | streamredact redact --pattern 'DEMO-[0-9]{6}\b'
 # ticket  closed
 ```
@@ -89,9 +89,9 @@ echo '{"dlp_presets": ["secrets", "pii-kr"]}' > .streamredact/example.json
 streamredact-tool-hook --print-config .streamredact/example.json
 ```
 
-**3. Install the optional proxy adapter** with `python -m pip install 'streamredact[litellm]==0.2.2'`. It checks Chat Completions, Anthropic Messages and Responses requests and replies, including streams ([guide](integration/gateways.md#litellm-on-every-route)).
+**3. Install the optional proxy adapter** with `python -m pip install 'streamredact[litellm]==0.3.0'`. It checks Chat Completions, Anthropic Messages and Responses requests and replies, including streams ([guide](integration/gateways.md#litellm-on-every-route)).
 
-**Upgrade to 0.2.2 before using LiteLLM request masking.** PyPI 0.2.1 can leave matches after the first 1,000 in a field unchanged in mask mode. On 0.2.1, keep the default `block` action when fields can exceed this limit. [Check your installed masker](integration/gateways.md#check-the-installed-request-masker) before switching. This limit does not apply to the streaming redactor in the quickstart.
+**Upgrade to 0.2.2 or later before using LiteLLM request masking.** PyPI 0.2.1 can leave matches after the first 1,000 in a field unchanged in mask mode. On 0.2.1, keep the default `block` action when fields can exceed this limit. [Check your installed masker](integration/gateways.md#check-the-installed-request-masker) before switching. This limit does not apply to the streaming redactor in the quickstart.
 
 ```yaml
 guardrails:
@@ -117,7 +117,7 @@ guardrails:
 | LiteLLM proxy | [Guard every route](integration/gateways.md#litellm-on-every-route), the [strict Chat agent hook](integration/gateways.md#litellm-in-process) or the front proxy |
 | Go agent, Bifrost Go SDK, kagent model or JavaScript runtime | [WebAssembly](docs/go-wasm.md) or [native Rust via cgo](docs/go-native.md) for Go |
 | Bifrost HTTP gateway | [Run the front proxy](integration/gateways.md#start-the-front-proxy) with a scoped virtual key |
-| MCP gateway | [ContextForge plugin and native Go relay with optional sessions](docs/mcp-gateway.md) · Block calls before dispatch and mask text results from JSON or SSE. Development checkout. |
+| MCP gateway | [ContextForge plugin and native Go relay with optional sessions](docs/mcp-gateway.md) · Block calls before dispatch and mask text results from JSON or SSE. Build the Go relay from the v0.3.0 tag. |
 | MCP tool service, kagent or Agent Substrate | [Service wrappers, network policy examples and Envoy processor](integration/agent-egress.md) |
 | Teams evaluating adoption | [Pilot evidence and rollback](docs/rollout.md) · [Coverage, alternatives and gaps](docs/scope.md) · [Threat model](docs/threat-model.md) · [Benchmark scorecard](benchmarks/SCORECARD.md) · [Security policy](SECURITY.md) |
 
@@ -130,7 +130,7 @@ The gateway examples below use configuration files from this repository. Run the
 For an existing gateway, set distinct `STREAMREDACT_CLIENT_TOKEN` and `STREAMREDACT_UPSTREAM_TOKEN` secrets. Clients use the exact configured model, the client token and base URL `http://127.0.0.1:8787/v1`. The example policy contains synthetic patterns.
 
 ```sh
-python -m pip install 'streamredact[gateway]==0.2.2'
+python -m pip install 'streamredact[gateway]==0.3.0'
 # Choose one backend.
 streamredact-gateway --gateway bifrost --base-url http://127.0.0.1:8080 --model openai/gpt-4o-mini --policy integration/gateway-policy.json
 streamredact-gateway --gateway litellm --base-url http://127.0.0.1:4000 --model demo --policy integration/gateway-policy.json
@@ -159,7 +159,7 @@ The host controls tool permissions, sandboxing, destination policy and network a
 Use the Python 3.10+ environment from the quickstart, or install the published wheel in a fresh virtual environment.
 
 ```sh
-python -m pip install --only-binary=:all: 'streamredact==0.2.2'
+python -m pip install --only-binary=:all: 'streamredact==0.3.0'
 ```
 
 The example runs locally. A list records which tool calls would run. Only the allowed call should reach it. No proxy, provider credentials or network service are needed after installation.
@@ -221,7 +221,7 @@ From a checkout with Rust 1.85+, run `cargo run --locked --example quickstart`. 
 
 To try concurrent streams, run `cargo run --locked --release --example redact_streams`. It shares one policy across 1,000 streams on eight threads.
 
-For a whole-field verdict, use the scanner below. Add `streamredact = "0.2.2"` to your dependencies.
+For a whole-field verdict, use the scanner below. Add `streamredact = "0.3.0"` to your dependencies.
 
 ```rust
 use streamredact::{Hit, Policy};
@@ -256,7 +256,7 @@ The development `CodeIndex` accepts 32–1,024 non-whitespace bytes per window (
 
 ## Use with LiteLLM
 
-Install `python -m pip install 'streamredact[litellm]==0.2.2'`. Follow the [gateway guide](integration/gateways.md#litellm-on-every-route) for unified rules with LiteLLM 1.113.0. The [strict upload ingress](integration/README.md#inspect-chat-completions-during-upload) handles Chat Completions only. Blocked requests send zero provider bytes. A blocked reply has already reached the gateway from the provider.
+Install `python -m pip install 'streamredact[litellm]==0.3.0'`. Follow the [gateway guide](integration/gateways.md#litellm-on-every-route) for unified rules with LiteLLM 1.113.0. The [strict upload ingress](integration/README.md#inspect-chat-completions-during-upload) handles Chat Completions only. Blocked requests send zero provider bytes. A blocked reply has already reached the gateway from the provider.
 
 ## Performance and verification
 
@@ -374,4 +374,4 @@ Phases 1 through 3 are in version 0.2.0. Phase 4 is a development preview for co
 
 ## Migrating from stream-dlp 0.2.0
 
-Install `streamredact==0.2.2` in a fresh environment. Switch Python imports from `stream_dlp` to `streamredact` and from `stream_dlp_adapter` to `streamredact_adapter`. Use the `streamredact`, `streamredact-gateway` and `streamredact-tool-hook` commands. Update LiteLLM class names from `StreamDlp` and `StreamDlpGuardrail` to `StreamRedact` and `StreamRedactGuardrail`. Change the default guardrail name to `streamredact` and the environment variable prefix to `STREAMREDACT_`. Keep existing `dlp_` policy keys. Recheck a permitted and a denied request before switching traffic.
+Install `streamredact==0.3.0` in a fresh environment. Switch Python imports from `stream_dlp` to `streamredact` and from `stream_dlp_adapter` to `streamredact_adapter`. Use the `streamredact`, `streamredact-gateway` and `streamredact-tool-hook` commands. Update LiteLLM class names from `StreamDlp` and `StreamDlpGuardrail` to `StreamRedact` and `StreamRedactGuardrail`. Change the default guardrail name to `streamredact` and the environment variable prefix to `STREAMREDACT_`. Keep existing `dlp_` policy keys. Recheck a permitted and a denied request before switching traffic.

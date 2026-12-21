@@ -39,7 +39,7 @@ Select **Log line**, enter `한🙂 DEMO-123456!` and set one byte per read. In 
 
 ## Offline use
 
-Download the [0.2.2 offline demo](https://github.com/anencore94/streamredact/releases/download/v0.2.2/stream-lab.html) or save the live page as HTML source with `curl -fL https://anencore94.github.io/streamredact/ -o stream-lab.html` and open it locally. The [original 0.2.1 offline release](https://github.com/anencore94/streamredact/releases/download/v0.2.1/stream-lab.html) supports the slider and both actions. It predates the scenario buttons and Python generator.
+Download the [0.3.0 offline demo](https://github.com/anencore94/streamredact/releases/download/v0.3.0/stream-lab.html) or save the live page as HTML source with `curl -fL https://anencore94.github.io/streamredact/ -o stream-lab.html` and open it locally. The [original 0.2.1 offline release](https://github.com/anencore94/streamredact/releases/download/v0.2.1/stream-lab.html) supports the slider and both actions. It predates the scenario buttons and Python generator.
 
 The display decodes arbitrary bytes for readability. A split UTF-8 character may appear as a replacement character. The engine uses bytes throughout. For structured records see the [five runnable recipes](../examples/streaming/recipes.py).
 
@@ -64,7 +64,7 @@ Run the following from the checkout with Chrome, Node 24, Rust with the WebAssem
 ```sh
 npm ci --prefix examples/stream-lab --ignore-scripts
 python3.12 -m venv dist/lab-python
-dist/lab-python/bin/python -m pip install --only-binary=:all: streamredact==0.2.2
+dist/lab-python/bin/python -m pip install --only-binary=:all: streamredact==0.3.0
 LAB_PYTHON="$PWD/dist/lab-python/bin/python" sh examples/stream-lab/verify.sh
 ```
 

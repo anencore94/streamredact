@@ -14,7 +14,7 @@ Place the filter where the application already has the field. Skip intermediate 
 
 For LiteLLM request masking, keep the default `block` action for dense fields on PyPI 0.2.1. Before enabling `mask`, run [the installed masker check](integration/gateways.md#check-the-installed-request-masker) with the proxy’s interpreter. Report the exit status alongside the version.
 
-For a single JSON document in Rust, the [development JSON plan](docs/json-stream.md) supports up to 128 compatible string paths with array wildcards. Use when_sibling_eq with an explicit per-object limit for a string sibling, or a whole-object hook for more complex conditions. Never use early output when a failed request must send zero bytes.
+For a single JSON document in Rust, the [0.3.0 JSON plan](docs/json-stream.md) supports up to 128 compatible string paths with array wildcards. Use when_sibling_eq with an explicit per-object limit for a string sibling, or a whole-object hook for more complex conditions. Never use early output when a failed request must send zero bytes.
 
 For [JSON, OCR and speech transcripts](docs/json-and-media.md), decode first, filter one logical text field across committed deltas, then serialize the output. Never forward raw media on the strength of a text-only check. For actual file exports, use the [optional PNG and WAV adapters](examples/media/README.md) and review the result locally.
 
@@ -23,7 +23,7 @@ For [JSON, OCR and speech transcripts](docs/json-and-media.md), decode first, fi
 Use a fresh CPython 3.10+ virtual environment and synthetic data. Run the following snippets without network access after installation.
 
 ```sh
-python -m pip install 'streamredact==0.2.2'
+python -m pip install 'streamredact==0.3.0'
 ```
 
 ```python
@@ -62,4 +62,4 @@ See [runnable recipes](examples/streaming/recipes.py), [Rust integration](docs/s
 
 ## Verify the published quickstarts
 
-From a trusted checkout with the pinned wheel installed, run `python -I integration/optional/test_quickstarts.py`. This [test](integration/optional/test_quickstarts.py) executes the introductory Python blocks above and in the human and package guides. It also checks the CLI output and the five local recipes, including the number of dispatch calls and bytes. The local agent walkthrough must dispatch only `read_file`. To compile and run all three Rust examples against crates.io 0.2.2 in a temporary project, use `python -I integration/optional/test_rust_quickstarts.py`. Cargo needs the dependencies cached or registry access.
+From a trusted checkout with the pinned wheel installed, run `python -I integration/optional/test_quickstarts.py`. This [test](integration/optional/test_quickstarts.py) executes the introductory Python blocks above and in the human and package guides. It also checks the CLI output and the five local recipes, including the number of dispatch calls and bytes. The local agent walkthrough must dispatch only `read_file`. To compile and run all three Rust examples against crates.io 0.3.0 in a temporary project, use `python -I integration/optional/test_rust_quickstarts.py`. Cargo needs the dependencies cached or registry access.
