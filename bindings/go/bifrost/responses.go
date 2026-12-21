@@ -1,10 +1,13 @@
 package bifrostdlp
 
 import (
+	"context"
 	"encoding/json"
 	"reflect"
+	"strconv"
 	"strings"
 
+	dlp "github.com/anencore94/streamredact/bindings/go"
 	"github.com/anencore94/streamredact/bindings/go/internal/sdk"
 	"github.com/maximhq/bifrost/core/schemas"
 )
@@ -20,7 +23,7 @@ func (p *responsesPlugin) PreLLMHook(ctx *schemas.BifrostContext, req *schemas.B
 		return p.Plugin.PreLLMHook(ctx, req)
 	}
 	if p.Plugin == nil || p.Engine == nil || !structured(ctx) || req.ChatRequest != nil ||
-		!supportedResponses(req.ResponsesRequest) || sdk.Serialized(ctx, p.Engine, req.ResponsesRequest) != nil {
+		inspectResponses(ctx, p.Engine, req.ResponsesRequest) != nil {
 		return deny()
 	}
 	return req, nil, nil
@@ -93,4 +96,78 @@ func supportedResponses(request *schemas.BifrostResponsesRequest) bool {
 	r.Input, r.Params, r.Fallbacks = nil, nil, nil
 	r.Model, r.Provider = "", ""
 	return reflect.ValueOf(r).IsZero()
+}
+
+func inspectResponses(ctx context.Context, engine *dlp.Engine, r *schemas.BifrostResponsesRequest) error {
+	if !supportedResponses(r) {
+		return dlp.ErrInvalid
+	}
+	var v sdk.View
+	if projectResponses(r, &v) {
+		return v.Check(ctx, engine)
+	}
+	return sdk.Serialized(ctx, engine, r)
+}
+
+// Only call after supportedResponses has checked every item and parameter.
+// The pinned SDK's custom item marshaler emits arguments before other keys.
+func projectResponses(r *schemas.BifrostResponsesRequest, v *sdk.View) bool {
+	if !directSDK {
+		return false
+	}
+	v.Item()
+	v.Text("provider", string(r.Provider))
+	v.Text("model", r.Model)
+	v.Key("input")
+	for i := range r.Input {
+		if !v.Ready() {
+			return false
+		}
+		m := &r.Input[i]
+		v.Item()
+		if t := m.ResponsesToolMessage; t != nil {
+			v.Pointer("arguments", t.Arguments)
+		}
+		v.Pointer("id", m.ID)
+		if m.Type != nil {
+			v.Text("type", string(*m.Type))
+		}
+		v.Pointer("status", m.Status)
+		if m.Role != nil {
+			v.Text("role", string(*m.Role))
+		}
+		if m.Content != nil {
+			v.Pointer("content", m.Content.ContentStr)
+		}
+		if t := m.ResponsesToolMessage; t != nil {
+			v.Pointer("call_id", t.CallID)
+			v.Pointer("name", t.Name)
+			if t.Output != nil {
+				v.Pointer("output", t.Output.ResponsesToolCallOutputStr)
+			}
+		}
+	}
+	if p := r.Params; p != nil {
+		v.Key("params")
+		v.Pointer("instructions", p.Instructions)
+		if p.MaxOutputTokens != nil {
+			v.Text("max_output_tokens", strconv.Itoa(*p.MaxOutputTokens))
+		}
+		if p.Store != nil {
+			v.Key("store")
+		}
+	}
+	if len(r.Fallbacks) > 0 {
+		v.Key("fallbacks")
+	}
+	for _, f := range r.Fallbacks {
+		if !v.Ready() {
+			return false
+		}
+		v.Item()
+		v.Text("provider", string(f.Provider))
+		v.Text("model", f.Model)
+		v.Optional("key_id", f.KeyID)
+	}
+	return v.Ready()
 }

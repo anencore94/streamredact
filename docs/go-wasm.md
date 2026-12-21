@@ -113,8 +113,10 @@ Use simple string messages, function calls with JSON object arguments and
 string function outputs. Only `Instructions`, `Store` and `MaxOutputTokens`
 are supported in Responses parameters. Omit unused fields. Content blocks,
 extra parameters, server-side conversation references, raw bodies and opaque
-SDK items are refused. This path inspects the serialized SDK request and
-requires a complete request in memory. The Chat-only registration continues
+SDK items are refused. On Bifrost core v1.18.0, supported
+histories use the [direct field view](go-sdk.md) within its size and field
+limits. Otherwise a validated request uses the serialized inspection path.
+Both need a complete SDK request in memory. The Chat-only registration continues
 to reject Responses. The HTTP front proxy is configured separately.
 
 ## kagent Go model

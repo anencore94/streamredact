@@ -28,7 +28,8 @@ Keep the request immutable during inspection and dispatch. Do not retry a refusa
 
 | Adapter | Direct inspection | Uses the original JSON inspection |
 | --- | --- | --- |
-| Bifrost core v1.18.0 | Text Chat messages, names, tool IDs and calls, JSON argument strings, refusal and reasoning fields, model and fallback metadata | Non-nil Chat parameters, annotations, reasoning details, additional tool metadata, raw context and [opt-in Responses histories](go-wasm.md#opt-into-responses-in-a-development-checkout) |
+| Bifrost core v1.18.0 | Text Chat messages, names, tool IDs and calls, JSON argument strings, refusal and reasoning fields, model and fallback metadata | Non-nil Chat parameters, annotations, reasoning details, additional tool metadata and raw context |
+| Bifrost core v1.18.0 [opt-in Responses](go-wasm.md#opt-into-responses-in-a-development-checkout) | String messages, function arguments and text results, IDs, status, instructions, max output tokens, store flag and fallbacks | Validated histories exceeding the view budget or without the exact SDK pin. [Measurements](../benchmarks/bifrost-responses.md) |
 | kagent with ADK v2.6.0 and GenAI v1.77.0 | Text parts, function calls and responses with plain string maps, role, model, thought flag, empty config or a simple system instruction | Heterogeneous maps, partial arguments, other generation settings, tool declarations and additional media metadata |
 
 The original validation remains first. For example, Bifrost raw request bodies and unsupported modalities are still refused. The adapter checks module versions from Go build information at startup. Missing build information, a replaced SDK or a different version selects the original serializer. A changed SDK needs a fresh projection review and compatibility tests before enabling direct inspection.

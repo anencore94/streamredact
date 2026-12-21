@@ -3,6 +3,7 @@ package bifrostdlp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,9 @@ import (
 	"testing"
 	"time"
 
+	dlp "github.com/anencore94/streamredact/bindings/go"
+	"github.com/anencore94/streamredact/bindings/go/internal/sdk"
+	"github.com/anencore94/streamredact/bindings/go/internal/sdktest"
 	bifrost "github.com/maximhq/bifrost/core"
 	"github.com/maximhq/bifrost/core/schemas"
 )
@@ -152,3 +156,68 @@ func TestResponsesOptIn(t *testing.T) {
 		assertDenied(both, req)
 	}
 }
+
+func TestResponsesFieldParity(t *testing.T) {
+	e := sdktest.Engine(t, 1)
+	ctx := context.Background()
+	for _, text := range []string{"", "한글\n<&>", "DEMO-123456", `{"a":"DEMO-\u003123456"}`, `{"x":1,"\u0078":2}`} {
+		r := history(`{"k":"value"}`, text)
+		for i := 0; i < 3; i++ {
+			switch i {
+			case 1:
+				kind := schemas.ResponsesMessageTypeMessage
+				r.Input[0].Type = &kind
+				for j := range r.Input {
+					r.Input[j].ID = &text
+					r.Input[j].Status = &text
+				}
+				n := 123
+				r.Params.MaxOutputTokens = &n
+				r.Params.Instructions = &text
+				r.Fallbacks[0].KeyID = "local"
+			case 2:
+				r.Params = nil
+				r.Fallbacks = nil
+				r.Input = r.Input[:1]
+			}
+			var fields sdk.View
+			if !supportedResponses(r) || !projectResponses(r, &fields) {
+				t.Fatal("unexpected fallback")
+			}
+			sdktest.Match(t, r, &fields)
+			if got, want := inspectResponses(ctx, e, r), sdk.Serialized(ctx, e, r); !errors.Is(got, want) {
+				t.Fatalf("direct %v, serialized %v", got, want)
+			}
+		}
+	}
+	// An ambiguous upper bound must fall back to the exact serialized size.
+	r := history("{}", strings.Repeat("x", 3<<20)+"DEMO-123456")
+	if projectResponses(r, &sdk.View{}) || !errors.Is(inspectResponses(ctx, e, r), dlp.ErrBlocked) {
+		t.Fatal("large result skipped inspection")
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if !errors.Is(inspectResponses(cancelled, e, history("{}", "ok")), context.Canceled) {
+		t.Fatal("lost cancellation")
+	}
+}
+
+func responseFixture(e *dlp.Engine, text string) sdktest.Paths {
+	r := history(`{"path":"README"}`, text)
+	ctx := context.Background()
+	if !supportedResponses(r) || !projectResponses(r, &sdk.View{}) {
+		panic("unexpected benchmark fallback")
+	}
+	return sdktest.Paths{
+		Serialized: func() error {
+			if !supportedResponses(r) {
+				return dlp.ErrInvalid
+			}
+			return sdk.Serialized(ctx, e, r)
+		},
+		Direct: func() error { return inspectResponses(ctx, e, r) },
+	}
+}
+
+func BenchmarkResponses(b *testing.B) { sdktest.Benchmark(b, responseFixture) }
+func TestResponsesLoad(t *testing.T)  { sdktest.Load(t, responseFixture) }
