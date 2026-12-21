@@ -214,6 +214,14 @@ class AdjacentMode(unittest.TestCase):
         with self.assertRaises(ValueError):
             list(_result_groups({"input": [{"type": "function_call_output", "output": []}]}))
 
+    def test_joined_json_result(self):
+        from streamredact_adapter.litellm import _result_groups
+
+        parts = [{"type": "text", "text": text} for text in ('{"note":"DEMO-', r'12345\u0036"}')]
+        data = {"messages": [{"role": "tool", "content": parts}]}
+        self.assertNotIn("DEMO-123456", list(_result_groups(data, join=False)))
+        self.assertIn("DEMO-123456", list(_result_groups(data, join=True)))
+
     def test_three_route_tool_boundaries(self):
         with proxy({"dlp_join_tool_results": True, "dlp_patterns": ["DEMO-[0-9]{6}"]}) as (port, provider):
             for route, (path, _) in ROUTES.items():
@@ -266,6 +274,27 @@ def tool_arguments(route, reply, stream):
 
 
 class ToolCases:
+    def test_decoded_tool_result(self):
+        for route, (path, _) in ROUTES.items():
+            for stream in (False, True):
+                for allowed, text in [
+                    (True, r'{"note":"PROJECT-ORIO\u0058"}'),
+                    (False, r'{"note":"PROJECT-ORIO\u004e"}'),
+                    (False, r'[{"PROJECT-ORIO\u004e":0}]'),
+                    (False, r'{"note":"ok","note":"ok"}'),
+                ]:
+                    data = json.loads(transcript("anthropic" if route == "messages" else route, text))
+                    data.update(model="demo", stream=stream)
+                    with self.subTest(route=route, stream=stream, text=text):
+                        before = self.provider.snapshot()
+                        status, reply = call(self.port, path, data)
+                        if allowed:
+                            self.assertEqual(status, 200, reply[:250])
+                            self.assertEqual(self.provider.snapshot()[2], before[2] + 1)
+                        else:
+                            self.assertEqual(self.provider.snapshot(), before)
+                            self.assertEqual(status, 400, reply[:250])
+
     def test_decoded_tool_argument(self):
         for route in ROUTES:
             data = json.loads(transcript("anthropic" if route == "messages" else route))
