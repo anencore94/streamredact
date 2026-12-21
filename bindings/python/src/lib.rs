@@ -5,6 +5,7 @@ mod tool_arguments;
 
 use pyo3::{
     exceptions::{PyRuntimeError, PyValueError},
+    marker::Ungil,
     prelude::*,
     types::{PyBytes, PyBytesMethods},
 };
@@ -12,6 +13,12 @@ use std::sync::Arc;
 use streamredact::{CodeIndex as NativeIndex, CodeScan, Hit, Policy, Scan};
 
 type HitTuple = (usize, usize, usize);
+
+// Releasing and reacquiring the GIL dominates tiny fields with competing
+// Python threads. Bound the inline work by the combined UTF-8 input size.
+fn inspect_field<T: Ungil>(py: Python<'_>, size: usize, run: impl FnOnce() -> T + Ungil) -> T {
+    if size <= 256 { run() } else { py.detach(run) }
+}
 
 fn hit_tuple(hit: Hit) -> HitTuple {
     (hit.rule, hit.start, hit.end)
@@ -158,7 +165,7 @@ impl Scanner {
 
     /// None requests full decoding. A recognized call returns zero or one rule.
     fn _tool_rules(&self, py: Python<'_>, name: &str, text: &str) -> Option<Vec<usize>> {
-        py.detach(|| {
+        inspect_field(py, name.len().saturating_add(text.len()), || {
             let first = |field: &str| self.0.first_match(field.as_bytes()).map(|hit| hit.rule);
             if let Some(rule) = first(name) {
                 return Some(vec![rule]);
@@ -173,7 +180,7 @@ impl Scanner {
 
     /// Only decoded fields count here. The gateway handles raw text separately.
     fn _result_rules(&self, py: Python<'_>, text: &str) -> Option<Vec<usize>> {
-        py.detach(|| {
+        inspect_field(py, text.len(), || {
             let fields = tool_arguments::fields(text)?;
             let hit = fields
                 .iter()
@@ -197,22 +204,14 @@ impl Scanner {
             Ok(Some(out))
         };
         // Avoid a thread handoff for small blocks and metadata.
-        if raw.len() <= 256 {
-            run()
-        } else {
-            py.detach(run)
-        }
+        inspect_field(py, raw.len(), run)
     }
 
     fn scan_chunks(&self, py: Python<'_>, chunks: Vec<Bound<'_, PyBytes>>) -> Option<HitTuple> {
         if let [field] = chunks.as_slice() {
             let raw = field.as_bytes();
             let run = || self.0.first_match(raw).map(hit_tuple);
-            return if raw.len() <= 256 {
-                run()
-            } else {
-                py.detach(run)
-            };
+            return inspect_field(py, raw.len(), run);
         }
         inspect_chunks(py, ActiveScan::Rules(self.0.scan()), chunks)
     }
@@ -484,7 +483,7 @@ fn _tool_string_fields<'a>(
     py: Python<'_>,
     text: &'a str,
 ) -> Option<Vec<std::borrow::Cow<'a, str>>> {
-    py.detach(|| tool_arguments::fields(text))
+    inspect_field(py, text.len(), || tool_arguments::fields(text))
 }
 
 #[pymodule]
