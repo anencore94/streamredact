@@ -4,7 +4,7 @@ A coding agent reads a file, receives a tool result and sends a transcript to th
 
 | Deployment | Choose it when | Enforcement point |
 | --- | --- | --- |
-| [Bifrost Go SDK](../docs/go-wasm.md#bifrost-go-client) | You build the Chat client and can register an in-process plugin. | Last pre-LLM hook, before the provider call. |
+| [Bifrost Go SDK](../docs/go-wasm.md#bifrost-go-client) | You build the Chat client and can register an in-process plugin. A checkout can also [enable Responses](../docs/go-wasm.md#opt-into-responses-in-a-development-checkout). | Last pre-LLM hook, before the provider call. |
 | [LiteLLM pre-call hook](#litellm-in-process) | You can install Python packages in the gateway and want to avoid another HTTP hop. | After request parsing. Place the check after trusted rewrites. |
 | [LiteLLM front proxy](#start-the-front-proxy) | You need a restricted client route and want to reject ambiguous JSON before LiteLLM parses it. | Before LiteLLM. Keep the hook for any later edits. |
 | [Bifrost front proxy](#start-the-front-proxy) | You run the standard Bifrost HTTP binary and want to keep it unchanged. | Before Bifrost. Review any later plugins, context injection and routing separately. |

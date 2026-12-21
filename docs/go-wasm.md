@@ -91,6 +91,32 @@ defer client.Shutdown()
 
 The [live Bifrost example](../bindings/go/bifrost/plugin_test.go) uses `schemas.LLMPlugin` and a loopback OpenAI provider with a fallback configured. The plugin returns a 403 short circuit with fallbacks disabled on a match or inspection error. It accepts structured text Chat requests and JSON function arguments. Raw bodies, extra parameters, content blocks, unsupported modalities and non-Chat operations are refused. Keep routing, plugins, provider serialization and headers trusted. A separate client or a later rewrite can bypass this check.
 
+### Opt into Responses in a development checkout
+
+To accept OpenAI Responses histories alongside Chat, register this plugin
+once in place of the Chat-only plugin. Use the same registration for the
+native Rust engine and WASM.
+
+```go
+guard := &bifrostdlp.Plugin{Engine: engine}
+cfg.LLMPlugins = append(cfg.LLMPlugins, guard.WithResponses())
+```
+
+The [live SDK test](../bindings/go/bifrost/responses_test.go) sends regular
+and streamed requests to a loopback OpenAI provider. It checks the forwarded
+arguments, output and `store: false`. Escaped arguments, malformed arguments,
+a protected key in a result and a match after 1 MiB of text all stop before
+dispatch. Each denial disables fallback. The plugin checks outgoing requests.
+It passes provider replies through unchanged.
+
+Use simple string messages, function calls with JSON object arguments and
+string function outputs. Only `Instructions`, `Store` and `MaxOutputTokens`
+are supported in Responses parameters. Omit unused fields. Content blocks,
+extra parameters, server-side conversation references, raw bodies and opaque
+SDK items are refused. This path inspects the serialized SDK request and
+requires a complete request in memory. The Chat-only registration continues
+to reject Responses. The HTTP front proxy is configured separately.
+
 ## kagent Go model
 
 For custom kagent Go builds using the ADK v2 model interface, add the base replacement and the model module.
