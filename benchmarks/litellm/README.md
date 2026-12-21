@@ -66,3 +66,26 @@ LITELLM_LOCAL_MODEL_COST_MAP=True python -I benchmarks/litellm/argument_cost.py 
 
 
 The checkout Python job also exercises the release's unified `StreamRedactGuardrail` against a live proxy. Its [callback benchmark](unified.py) times `apply_guardrail` directly on prebuilt tool calls with one regex. The JSON string length includes its key and delimiters. The `unified.json` artifact contains per-call samples in microseconds after eight warm-ups for each size and verdict. The [HTTP tests](../../integration/test_litellm_unified.py) exercise adapter extraction, SSE output and provider receipts.
+
+## Native tool argument checks
+
+On macOS arm64, CPython 3.12.11 and LiteLLM 1.113.0, run
+`python -E -s benchmarks/litellm/unified.py --profile full --output result.json`
+with each installed release-mode checkout wheel. The baseline is a1b0674
+with decoded argument checking. The candidate scans borrowed flat strings
+inside Rust. Both check the function name, serialized JSON and decoded fields.
+Nested objects and code-reference policies retain the Python path.
+
+Median microseconds for 128 timed calls after eight warmups per case in
+[unified.py](unified.py), one run per build on the same host. These include
+LiteLLM callback accounting and exclude network time and input extraction.
+Small differences may reflect run noise. See [individual timings](native-tool.csv).
+
+| Argument bytes | Decision | Baseline µs | Native µs |
+| ---: | --- | ---: | ---: |
+| 32 | allow | 19.96 | 18.25 |
+| 32 | block | 9.12 | 7.54 |
+| 65536 | allow | 47.75 | 36.12 |
+| 65536 | block | 23.85 | 18.04 |
+| 1048576 | allow | 402.71 | 306.00 |
+| 1048576 | block | 241.54 | 166.21 |

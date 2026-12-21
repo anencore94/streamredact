@@ -121,6 +121,25 @@ impl Scanner {
         ChatStream(Some(chat::Chat::new(Arc::clone(&self.0))))
     }
 
+    /// None requests full decoding. A recognized call returns zero or one rule.
+    fn _tool_rules(&self, py: Python<'_>, name: &str, text: &str) -> Option<Vec<usize>> {
+        py.detach(|| {
+            let first = |field: &str| {
+                let mut scan = self.0.scan();
+                scan.push(field.as_bytes());
+                scan.finish().map(|hit| hit.rule)
+            };
+            if let Some(rule) = first(name) {
+                return Some(vec![rule]);
+            }
+            // Validate before checking the raw argument. Borrow unescaped spans
+            // directly and reset boundary state between every key and value.
+            let fields = tool_arguments::fields(text)?;
+            let hit = first(text).or_else(|| fields.iter().find_map(|field| first(field)));
+            Some(hit.into_iter().collect())
+        })
+    }
+
     fn scan_chunks(&self, py: Python<'_>, chunks: Vec<Bound<'_, PyBytes>>) -> Option<HitTuple> {
         inspect_chunks(py, ActiveScan::Rules(self.0.scan()), chunks)
     }

@@ -68,6 +68,22 @@ class AgentPolicyTests(unittest.TestCase):
             with self.subTest(text=repr(text)[:70]):
                 self.assertEqual(outcome(lambda t: _call_fields("read_file", t), text), outcome(reference, text))
 
+    def test_native_tool_verdict_keeps_field_order_and_boundaries(self):
+        for name in ("read_file", "account transfer"):
+            for args in ('{}', '{"note":"DEMO-123456"}', r'{"DEMO-12345\u0036":"ok"}',
+                         r'{"note":"DEMO-12345\u0036","later":"account transfer"}',
+                         '{"note":"DEMO-123456x"}', '{"key":"한글🙂"}', '{"x":"account transfer"}'):
+                with self.subTest(name=name, args=args):
+                    expected = []
+                    for field in _call_fields(name, args):
+                        hit = self.scanner.scan_chunks([field.encode()])
+                        if hit is not None:
+                            expected.append(hit[0])
+                            break
+                    self.assertEqual(self.scanner._tool_rules(name, args), expected)
+        for args in ('{"a":"x","a":"y"}', '{"a":1}', '{"a":{} }', '{"x":"DEMO-123456"}!'):
+            self.assertIsNone(self.scanner._tool_rules("read_file", args))
+
     def test_round_trip_is_opt_in_and_preserves_input(self):
         original = copy.deepcopy(self.data)
         self.assertFalse(self.policy.inspect(self.data))
