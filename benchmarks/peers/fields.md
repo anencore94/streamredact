@@ -8,7 +8,40 @@ RegexSet can stop at the first hit. StreamRedact returns a rule and span
 after resolving pending matches. Siphon builds findings and the harness
 checks whether the list is empty.
 
-## What happened on the M2
+## After borrowing Rust scan windows
+
+The [second run](../results/peers/fields-optimized.jsonl) uses the same
+60 conditions and pinned engines with the [optimized scanner](windows.md)
+at `82d11d4`. All three engines passed the 46 positive and 46 negative
+controls. The M2 results below count how often StreamRedact's median
+decision latency was lower, equal or higher. Every condition has one vote.
+
+| Peer | Size | p50 lower / equal / higher | p99 lower / equal / higher |
+| --- | --- | ---: | ---: |
+| Siphon | 1 KiB | 30 / 0 / 0 | 30 / 0 / 0 |
+| Siphon | 1 MiB | 30 / 0 / 0 | 30 / 0 / 0 |
+| RegexSet | 1 KiB | 28 / 2 / 0 | 23 / 1 / 6 |
+| RegexSet | 1 MiB | 30 / 0 / 0 | 30 / 0 / 0 |
+
+The two p50 ties were frequent matches on short fields. RegexSet used less
+peak process memory in all 60 cases and had higher throughput in two.
+For short fields, small timing differences can be one clock tick. The
+comparison covers fixed-layout synthetic IDs, which StreamRedact can
+specialize. Other expressions, rewriting every match and full gateway
+requests need separate measurements.
+
+Recompute the counts from the raw trials with:
+
+```sh
+python -Es benchmarks/peers/field_report.py --markdown < benchmarks/results/peers/fields-optimized.jsonl
+```
+
+Lower is preferable for latency, CPU and peak RSS. Higher is preferable
+for operations per second. The report only compares complete runs with
+matching field digests and passing controls. Use the [paired runs](windows.md)
+to isolate the Rust change. The two peer runs were collected separately.
+
+## Earlier M2 baseline
 
 [All 540 measurements and controls](../results/peers/fields.jsonl)
 used checkout `007b254` on macOS arm64, Rust 1.100.0, Siphon 2.12.1
