@@ -31,6 +31,8 @@ class ProviderHandler(ProviderRequest):
         if body is None:
             return
         text = self.server.reply
+        if isinstance(text, dict):
+            return self.tool_reply(text["arguments"], body.get("stream"))
         middle = len(text) // 2
         parts = (text[:middle], text[middle:])
         if self.path.endswith("/responses"):
@@ -66,6 +68,48 @@ class ProviderHandler(ProviderRequest):
             "choices": [{"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": "stop"}],
             "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
         }).encode())
+
+    def tool_reply(self, args, stream):
+        # Split within the Unicode escape. Neither fragment is a JSON object.
+        cut = args.index("\\u") + 4
+        parts = (args[:cut], args[cut:])
+        if self.path.endswith("/responses"):
+            tool = {"type": "function_call", "id": "fc_1", "call_id": "call_1",
+                    "name": "lookup", "arguments": args, "status": "completed"}
+            payload = {"id": "resp_1", "object": "response", "created_at": 1,
+                       "status": "completed", "model": "demo", "output": [tool],
+                       "usage": {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}}
+            if not stream:
+                return self.respond(json.dumps(payload).encode())
+            return self.events(
+                {"type": "response.created", "sequence_number": 0,
+                 "response": {**payload, "status": "in_progress", "output": [], "usage": None}},
+                {"type": "response.output_item.added", "sequence_number": 1, "output_index": 0,
+                 "item": {**tool, "arguments": "", "status": "in_progress"}},
+                *({"type": "response.function_call_arguments.delta", "sequence_number": i,
+                   "item_id": "fc_1", "output_index": 0, "delta": part} for i, part in enumerate(parts, 2)),
+                {"type": "response.function_call_arguments.done", "sequence_number": 4,
+                 "item_id": "fc_1", "output_index": 0, "arguments": args, "name": "lookup"},
+                {"type": "response.output_item.done", "sequence_number": 5, "output_index": 0, "item": tool},
+                {"type": "response.completed", "sequence_number": 6, "response": payload})
+        common = {"id": "chatcmpl_1", "created": 1, "model": "demo"}
+        tool = {"id": "call_1", "type": "function", "function": {"name": "lookup", "arguments": args}}
+        if not stream:
+            message = {"role": "assistant", "content": None, "tool_calls": [tool]}
+            return self.respond(json.dumps({**common, "object": "chat.completion",
+                "choices": [{"index": 0, "message": message, "finish_reason": "tool_calls"}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}}).encode())
+        deltas = [
+            {"role": "assistant", "tool_calls": [{**tool, "index": 0,
+             "function": {"name": "lookup", "arguments": parts[0]}}]},
+            {"tool_calls": [{"index": 0, "function": {"arguments": parts[1]}}]}, {},
+        ]
+        raw = b""
+        for delta in deltas:
+            choice = {"index": 0, "delta": delta, "finish_reason": None if delta else "tool_calls"}
+            raw += b"data: " + json.dumps({**common, "object": "chat.completion.chunk",
+                                           "choices": [choice]}).encode() + b"\n\n"
+        return self.respond(raw + b"data: [DONE]\n\n", "text/event-stream")
 
 
 @contextmanager
@@ -185,28 +229,43 @@ class AdjacentMode(unittest.TestCase):
                         self.assertEqual(provider.snapshot()[2], before[2] + 1)
 
 
-class BlockMode(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        context = proxy({"dlp_presets": ["secrets", "pii-kr"], "dlp_patterns": [r"\bPROJECT-ORION\b"]})
-        cls.port, cls.provider = context.__enter__()
-        cls.addClassCleanup(context.__exit__, None, None, None)
+def tool_arguments(route, reply, stream):
+    if not stream:
+        data = json.loads(reply)
+        if route == "messages":
+            tool = next(c for c in data["content"] if c["type"] == "tool_use")
+            args = tool["input"]
+        else:
+            tool = (data["choices"][0]["message"]["tool_calls"][0]["function"]
+                    if route == "chat" else data["output"][0])
+            args = json.loads(tool["arguments"])
+        if tool["name"] != "lookup":
+            raise AssertionError("function name changed")
+        return args
+    terminal = {"chat": b"data: [DONE]", "messages": b"message_stop", "responses": b"response.completed"}
+    if terminal[route] not in reply:
+        raise AssertionError("tool stream missing terminal event")
+    events = [json.loads(line[6:]) for line in reply.splitlines() if line.startswith(b"data: {")]
+    if route == "chat":
+        tools = [t["function"] for e in events for c in e.get("choices", [])
+                 for t in c["delta"].get("tool_calls") or []]
+        names = [t["name"] for t in tools if t.get("name")]
+        parts = [t.get("arguments") or "" for t in tools]
+    elif route == "messages":
+        names = [e["content_block"]["name"] for e in events if e.get("type") == "content_block_start"
+                 and e["content_block"]["type"] == "tool_use"]
+        parts = [e["delta"]["partial_json"] for e in events if e.get("type") == "content_block_delta"
+                 and e["delta"]["type"] == "input_json_delta"]
+    else:
+        names = [e["item"]["name"] for e in events if e.get("type") == "response.output_item.added"
+                 and e["item"]["type"] == "function_call"]
+        parts = [e["delta"] for e in events if e.get("type") == "response.function_call_arguments.delta"]
+    if names != ["lookup"]:
+        raise AssertionError(f"unexpected function names {names}")
+    return json.loads("".join(parts))
 
-    def setUp(self):
-        self.provider.reply = "ok"
 
-    def test_requests_on_every_route_are_blocked_before_the_provider(self):
-        for route, (path, body) in ROUTES.items():
-            for text, rule in ((f"deploy with {AWS}", "secrets/aws-access-key-id"),
-                               ("ship project-orion today", "pattern/0")):
-                with self.subTest(route=route, rule=rule):
-                    before = self.provider.snapshot()
-                    status, reply = call(self.port, path, body(text))
-                    self.assertEqual(status, 400, reply[:600])
-                    self.assertIn(rule.encode(), reply)
-                    self.assertNotIn(AWS.encode(), reply)
-                    self.assertEqual(self.provider.snapshot(), before)
-
+class ToolCases:
     def test_decoded_tool_argument(self):
         for route in ROUTES:
             data = json.loads(transcript("anthropic" if route == "messages" else route))
@@ -234,6 +293,48 @@ class BlockMode(unittest.TestCase):
                             self.assertEqual(self.provider.snapshot(), before)
                             self.assertEqual(status, 400, reply[:300])
                             self.assertIn(b"pattern/0", reply)
+
+    def test_tool_reply(self):
+        for route, (path, body) in ROUTES.items():
+            for stream in (False, True):
+                for denied, suffix in [(False, "58"), (True, "4e")]:
+                    with self.subTest(route=route, stream=stream, denied=denied):
+                        self.provider.reply = {"arguments": r'{"note":"PROJECT-ORIO\u00' + suffix + '","trace":"held-tail"}'}
+                        before = self.provider.snapshot()
+                        status, reply = call(self.port, path, body("hello") | {"stream": stream})
+                        self.assertEqual(self.provider.snapshot()[2], before[2] + 1)
+                        if denied:
+                            self.assertNotIn(b"PROJECT-", reply)
+                            self.assertNotIn(b"lookup", reply)
+                            self.assertNotIn(b"held-tail", reply)
+                            self.assertIn(b"pattern/0", reply)
+                        else:
+                            self.assertEqual(status, 200, reply[:240])
+                            self.assertEqual(tool_arguments(route, reply, stream),
+                                             {"note": "PROJECT-ORIOX", "trace": "held-tail"})
+
+
+class BlockMode(ToolCases, unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        context = proxy({"dlp_presets": ["secrets", "pii-kr"], "dlp_patterns": [r"\bPROJECT-ORION\b"]})
+        cls.port, cls.provider = context.__enter__()
+        cls.addClassCleanup(context.__exit__, None, None, None)
+
+    def setUp(self):
+        self.provider.reply = "ok"
+
+    def test_requests_on_every_route_are_blocked_before_the_provider(self):
+        for route, (path, body) in ROUTES.items():
+            for text, rule in ((f"deploy with {AWS}", "secrets/aws-access-key-id"),
+                               ("ship project-orion today", "pattern/0")):
+                with self.subTest(route=route, rule=rule):
+                    before = self.provider.snapshot()
+                    status, reply = call(self.port, path, body(text))
+                    self.assertEqual(status, 400, reply[:600])
+                    self.assertIn(rule.encode(), reply)
+                    self.assertNotIn(AWS.encode(), reply)
+                    self.assertEqual(self.provider.snapshot(), before)
 
     def test_tool_only_history(self):
         for route in ("chat", "responses"):
@@ -331,23 +432,32 @@ class BlockMode(unittest.TestCase):
                 self.assertEqual("".join(parts), self.provider.reply)
 
 
-class MaskMode(unittest.TestCase):
+class MaskMode(ToolCases, unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        context = proxy({"dlp_presets": ["secrets"], "dlp_patterns": [r"\bPROJECT-ORION\b"], "dlp_action": "mask"})
+        cls.port, cls.provider = context.__enter__()
+        cls.addClassCleanup(context.__exit__, None, None, None)
+
+    def setUp(self):
+        self.provider.reply = "ok"
+
     def test_requests_are_masked_and_replies_are_still_blocked(self):
-        with proxy({"dlp_presets": ["secrets"], "dlp_action": "mask"}) as (port, provider):
-            path, body = ROUTES["chat"]
-            status, reply = call(port, path, body(f"rotate {AWS} tonight"))
-            self.assertEqual(status, 200, reply[:600])
-            sent = json.dumps(provider.bodies[-1][1])
-            self.assertNotIn(AWS, sent)
-            self.assertIn("[REDACTED:secrets/aws-access-key-id]", sent)
-            self.assertIn("rotate", sent)
-            provider.reply = f"your key is {AWS}"
-            for stream in (False, True):
-                with self.subTest(stream=stream):
-                    status, reply = call(port, path, body("hello") | {"stream": stream})
-                    self.assertIn(b"secrets/aws-access-key-id", reply)
-                    self.assertNotIn(AWS[:10].encode(), reply)
-                    self.assertNotIn(AWS[10:].encode(), reply)
+        port, provider = self.port, self.provider
+        path, body = ROUTES["chat"]
+        status, reply = call(port, path, body(f"rotate {AWS} tonight"))
+        self.assertEqual(status, 200, reply[:600])
+        sent = json.dumps(provider.bodies[-1][1])
+        self.assertNotIn(AWS, sent)
+        self.assertIn("[REDACTED:secrets/aws-access-key-id]", sent)
+        self.assertIn("rotate", sent)
+        provider.reply = f"your key is {AWS}"
+        for stream in (False, True):
+            with self.subTest(stream=stream):
+                status, reply = call(port, path, body("hello") | {"stream": stream})
+                self.assertIn(b"secrets/aws-access-key-id", reply)
+                self.assertNotIn(AWS[:10].encode(), reply)
+                self.assertNotIn(AWS[10:].encode(), reply)
 
 
 if __name__ == "__main__":
