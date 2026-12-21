@@ -35,6 +35,17 @@ fn string(input: &str) -> Option<(Cow<'_, str>, &str)> {
             return Some((text, tail));
         }
         // Let the reference decoder handle escape-dense strings in one pass.
+        // Avoid copying a long prefix only to abandon it on an escape-heavy
+        // tail. Extra backslashes may be literal or in later fields. In either
+        // case the reference decoder preserves the same semantics.
+        if escapes == 0
+            && span.len() >= 65536
+            && memchr::memchr_iter(b'\\', rest.as_bytes())
+                .nth(32)
+                .is_some()
+        {
+            return None;
+        }
         if escapes == 32 {
             return None;
         }

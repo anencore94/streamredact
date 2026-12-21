@@ -171,6 +171,17 @@ impl Scanner {
         })
     }
 
+    /// Only decoded fields count here. The gateway handles raw text separately.
+    fn _result_rules(&self, py: Python<'_>, text: &str) -> Option<Vec<usize>> {
+        py.detach(|| {
+            let fields = tool_arguments::fields(text)?;
+            let hit = fields
+                .iter()
+                .find_map(|field| self.0.first_match(field.as_bytes()));
+            Some(hit.into_iter().map(|m| m.rule).collect())
+        })
+    }
+
     /// Fuse the clean check, replacement and tail for a complete MCP field.
     /// The host still checks the released bytes and any embedded JSON.
     fn _mask_tool(&self, py: Python<'_>, data: &Bound<'_, PyBytes>) -> PyResult<Option<Vec<u8>>> {

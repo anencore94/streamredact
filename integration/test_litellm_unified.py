@@ -198,7 +198,12 @@ def adjacent(route, last):
 
 class AdjacentMode(unittest.TestCase):
     def test_original_groups_only(self):
-        from streamredact_adapter.litellm import _result_groups
+        from streamredact_adapter.litellm import _result_sources, _runs
+
+        def _result_groups(data):
+            for source in _result_sources(data):
+                yield from _runs(*source)
+
         for route in ROUTES:
             data = adjacent(route, "123456")
             self.assertEqual(list(_result_groups(data)), ["DEMO-123456"])
@@ -215,12 +220,30 @@ class AdjacentMode(unittest.TestCase):
             list(_result_groups({"input": [{"type": "function_call_output", "output": []}]}))
 
     def test_joined_json_result(self):
-        from streamredact_adapter.litellm import _result_groups
+        from streamredact_adapter.findings import unified_rules
+        from streamredact_adapter.litellm import _result_rule
+
+        rules, _, _ = unified_rules({"dlp_patterns": ["DEMO-[0-9]{6}"]})
 
         parts = [{"type": "text", "text": text} for text in ('{"note":"DEMO-', r'12345\u0036"}')]
         data = {"messages": [{"role": "tool", "content": parts}]}
-        self.assertNotIn("DEMO-123456", list(_result_groups(data, join=False)))
-        self.assertIn("DEMO-123456", list(_result_groups(data, join=True)))
+        self.assertIsNone(_result_rule(rules, data, join=False))
+        self.assertIsNotNone(_result_rule(rules, data, join=True))
+
+    def test_result_field_boundaries_and_fallback(self):
+        from streamredact_adapter.findings import unified_rules
+        from streamredact_adapter.litellm import _result_rule
+
+        rules, _, _ = unified_rules({"dlp_patterns": ["secret", "raw.{3}only"]})
+        for text, expected in [
+            ('{"raw":"only"}', None),
+            ('{"se":"cret"}', None),
+            (r'{"secr\u0065t":"public"}', "pattern/0"),
+            ('{"note":"secret"}', "pattern/0"),
+            ('{"log":"' + "x" * 65536 + r"\n" * 40 + '","note":"secret"}', "pattern/0"),
+        ]:
+            data = {"messages": [{"role": "tool", "content": text}]}
+            self.assertEqual(_result_rule(rules, data, join=False), expected)
 
     def test_three_route_tool_boundaries(self):
         with proxy({"dlp_join_tool_results": True, "dlp_patterns": ["DEMO-[0-9]{6}"]}) as (port, provider):
@@ -294,6 +317,20 @@ class ToolCases:
                         else:
                             self.assertEqual(self.provider.snapshot(), before)
                             self.assertEqual(status, 400, reply[:250])
+
+    def test_result_without_user_text(self):
+        for route, (path, _) in ROUTES.items():
+            for stream in (False, True):
+                text = r'{"note":"PROJECT-ORIO\u004e"}'
+                data = json.loads(transcript("anthropic" if route == "messages" else route, text))
+                data.get("input", data.get("messages")).pop(0)
+                data.update(model="demo", stream=stream)
+                with self.subTest(route=route, stream=stream):
+                    before = self.provider.snapshot()
+                    status, reply = call(self.port, path, data)
+                    self.assertEqual(self.provider.snapshot(), before)
+                    self.assertEqual(status, 400, reply[:250])
+                    self.assertIn(b"pattern/0", reply)
 
     def test_decoded_tool_argument(self):
         for route in ROUTES:
