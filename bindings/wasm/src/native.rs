@@ -128,10 +128,28 @@ unsafe extern "C" fn sdlp_v1_finish(handle: *mut Worker) -> Verdict {
 /// Inspect one complete field without staging a partial stream.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn sdlp_v1_field(handle: *const Worker, data: *const u8, len: usize) -> Verdict {
+    // Retain the original short-call bound even for existing native hosts.
+    if len > CAP {
+        return Verdict {
+            status: -1,
+            ..Default::default()
+        };
+    }
+    // SAFETY: same exclusive handle and readable storage as the short call.
+    unsafe { sdlp_v1_complete(handle, data, len) }
+}
+
+/// Borrow a bounded field when the caller needs no cancellation checkpoints.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn sdlp_v1_complete(
+    handle: *const Worker,
+    data: *const u8,
+    len: usize,
+) -> Verdict {
     verdict(|| {
         // SAFETY: Go holds the worker lock and lends the bytes only for this call.
         let w = unsafe { handle.as_ref() }.ok_or(())?;
-        if w.field.is_some() || len > CAP || (len != 0 && data.is_null()) {
+        if w.field.is_some() || len > MAX_FIELD || (len != 0 && data.is_null()) {
             return Err(());
         }
         let bytes = if len == 0 {
@@ -144,8 +162,8 @@ unsafe extern "C" fn sdlp_v1_field(handle: *const Worker, data: *const u8, len: 
         }
         // Keep cross-family priority and the incremental code matchers.
         let mut field = w.rules.begin();
-        if !bytes.is_empty() {
-            field.push(bytes);
+        for block in bytes.chunks(CAP) {
+            field.push(block);
         }
         Ok(field.finish())
     })
@@ -230,6 +248,18 @@ mod tests {
             assert!(!b.is_null());
             assert_eq!(sdlp_v1_field(a, ptr::null(), 0).status, 0);
             assert_eq!(sdlp_v1_field(a, ptr::null(), 1).status, -1);
+            let mut long = vec![b'x'; CAP + 16];
+            long[CAP - 5..CAP + 6].copy_from_slice(input);
+            let hit = sdlp_v1_complete(a, long.as_ptr(), long.len());
+            assert_eq!(
+                (hit.status, hit.start, hit.end),
+                (1, CAP as u32 - 5, CAP as u32 + 6)
+            );
+            assert_eq!(
+                sdlp_v1_complete(a, input.as_ptr(), MAX_FIELD + 1).status,
+                -1
+            );
+            assert_eq!(sdlp_v1_complete(a, ptr::null(), 1).status, -1);
             assert_eq!(sdlp_v1_field(a, input.as_ptr(), CAP + 1).status, -1);
             assert_eq!(sdlp_v1_field(a, input.as_ptr(), input.len()).status, 1);
             assert_eq!(sdlp_v1_finish(a).status, -1);

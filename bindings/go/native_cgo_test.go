@@ -6,9 +6,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"reflect"
 	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -143,7 +145,7 @@ func TestNativeSingleField(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { e.Close() })
-		for _, size := range []int{0, 1, 256, 16384, 32768, chunkSize - 1, chunkSize, chunkSize + 1} {
+		for _, size := range []int{0, 1, 256, 16384, 32768, chunkSize - 1, chunkSize, chunkSize + 1, 1 << 20} {
 			for _, token := range []string{"", "DEMO-123456", "DEMO-1234567", "account -> transfer", "4111111111111111", "4111111111111119", "def cost(n): return n*137+1234567", "def estimate_quota(units): return units * 137 + 1234567"} {
 				data := bytes.Repeat([]byte(" "), size)
 				copy(data[max(0, size-len(token)):], token)
@@ -166,5 +168,78 @@ func TestNativeSingleField(t *testing.T) {
 		if hit, err := e.ScanChunks(ctx, nil); hit != nil || err != nil {
 			t.Fatal("empty field", err)
 		}
+	}
+}
+
+func BenchmarkNativeComplete(b *testing.B) {
+	ctx := context.Background()
+	cancellable, cancel := context.WithCancel(ctx)
+	defer cancel()
+	e, err := NewNative(ctx, []byte(`{"dlp_patterns":["DEMO-[0-9]{6}"]}`), 1)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer e.Close()
+	for _, n := range []int{256, 65537, 1 << 20, MaxFieldBytes} {
+		for _, pos := range []int{-1, 0, n - 11} {
+			buf := bytes.Repeat([]byte("x"), n)
+			if pos >= 0 {
+				copy(buf[pos:], "DEMO-123456")
+			} else {
+				copy(buf[n-11:], "DEMO-12345X")
+			}
+			for _, c := range []struct {
+				name string
+				ctx  context.Context
+			}{{"background", ctx}, {"cancelable", cancellable}} {
+				b.Run(fmt.Sprintf("%s/%d/%d", c.name, n, pos), func(b *testing.B) {
+					b.ReportAllocs()
+					for b.Loop() {
+						got, err := e.ScanChunks(c.ctx, buf)
+						if err != nil || (got == nil) != (pos < 0) || (got != nil && (got.Start != pos || got.End != pos+11 || got.Rule != 0 || got.Family != 0)) {
+							b.Fatal("wrong hit", got, err)
+						}
+					}
+				})
+			}
+		}
+	}
+}
+
+// Signal cancellation while scanning a large logical field. A single cgo
+// call only polls before and after the loan, so it would miss this checkpoint.
+type cancelDuringField struct {
+	context.Context
+	cancel context.CancelFunc
+	checks atomic.Int32
+}
+
+func (c *cancelDuringField) Err() error {
+	if c.checks.Add(1) == 8 {
+		c.cancel()
+	}
+	return c.Context.Err()
+}
+
+func TestNativeCompleteLimitsAndCancellation(t *testing.T) {
+	ctx := context.Background()
+	e, err := NewNative(ctx, []byte(`{"dlp_patterns":["DEMO-[0-9]{6}"]}`), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	data := bytes.Repeat([]byte("x"), MaxFieldBytes+1)
+	copy(data[MaxFieldBytes-11:], "DEMO-123456")
+	if hit, err := e.ScanChunks(ctx, data); err != ErrInvalid || hit != nil {
+		t.Fatal("oversize", hit, err)
+	}
+	inner, cancel := context.WithCancel(ctx)
+	defer cancel()
+	interrupted := &cancelDuringField{Context: inner, cancel: cancel}
+	if hit, err := e.ScanChunks(interrupted, data[:MaxFieldBytes]); err != context.Canceled || hit != nil {
+		t.Fatal("missed cancellation", hit, err)
+	}
+	if hit, err := e.ScanChunks(ctx, data[:MaxFieldBytes]); err != nil || hit == nil || hit.Start != MaxFieldBytes-11 || hit.End != MaxFieldBytes {
+		t.Fatal("wrong last hit on worker reuse", hit, err)
 	}
 }
