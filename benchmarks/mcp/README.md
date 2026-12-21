@@ -184,3 +184,20 @@ cases. All eight 64 KiB and 1 MiB cases with matches improved. Five clean
 cases and two 256-byte single-hit cases were slower. The candidate beat
 Python re in 15 of 18 rows and lost three 256-byte cases. In the dense
 16-rule 1 MiB case it used 32,688 KiB peak RSS versus 24,672 KiB for re.
+
+### When the first token is masked
+
+[Leading-marker run](decimal-marker.csv) · [Previous run](decimal-after.csv)
+
+A cProfile trace of 10,000 single-hit fields showed 10,000 JSON decoder
+calls. Each transformed field started with the literal `[REDACTED]`, which
+cannot begin a valid JSON document. The adapter checks these bytes directly
+for residual matches. An actual JSON array still receives decoded validation.
+
+Repeat the same decimal script with the leading-marker change. The 256-byte
+single-rule single-hit median fell from 4.50 to 1.50 µs. Its p99 was 7.38 µs
+versus 3.42 µs for Python re. The new median was lower than re in all 18
+rows and lower than the preceding native run in 16. Both nonzero 64 KiB
+16-rule cases were slower than before. Every positive fixture starts with
+a match. Results for other token positions may differ. The change does
+not affect clean fields, so movement on those rows reflects run variation.
