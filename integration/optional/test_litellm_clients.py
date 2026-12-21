@@ -61,6 +61,37 @@ class Clients(unittest.TestCase):
     def request(self, route, stream, text):
         return json.loads(transcript(route, text)) | {"model": "demo", "stream": stream}
 
+    def test_mcp_rendering_before_responses_dispatch(self):
+        from litellm.responses.mcp.litellm_proxy_mcp_handler import LiteLLM_Proxy_MCP_Handler
+        from mcp.types import CallToolResult
+        from streamredact_adapter.interceptors import Interceptors
+
+        def render(payload):
+            return LiteLLM_Proxy_MCP_Handler._parse_mcp_result(CallToolResult.model_validate(payload))
+
+        hooks = Interceptors([r"DEMO [0-9]{6}"], join_text_blocks=True, text_block_separator=" ")
+
+        def forward(payload):
+            result = hooks.handle("interceptor/invoke", dict(
+                name="streamredact-mask", phase="response", event="tools/call", payload=payload,
+            ))
+            text = render(result["payload"])
+            return self.ai.responses.create(**self.request("responses", False, text))
+
+        self.provider.reply = "public"
+        for tail in ("123456", "12345X"):
+            payload = {"content": [{"type": "text", "text": t} for t in ("DEMO", tail)]}
+            self.assertEqual(render(payload), "DEMO " + tail)
+            before = self.provider.snapshot()
+            if tail == "123456":
+                with self.assertRaises(PermissionError):
+                    forward(payload)
+                self.assertEqual(self.provider.snapshot(), before)
+            else:
+                self.assertEqual(forward(payload).output_text, "public")
+                self.assertEqual(self.provider.snapshot()[2], before[2] + 1)
+                self.assertIn("DEMO 12345X", json.dumps(self.provider.bodies[-1][1]))
+
     def test_encoded_denial(self):
         for route, create, stream in self.routes():
             with self.subTest(route=route, stream=stream):

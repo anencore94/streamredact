@@ -10,8 +10,10 @@ from .interceptors import ToolPolicy
 class StreamRedactMiddleware(Middleware):
     """Check decoded tool arguments before dispatch and mask text results."""
 
-    def __init__(self, patterns, *, join_text_blocks=False):
-        self.tools = ToolPolicy(patterns, join_text_blocks=join_text_blocks)
+    def __init__(self, patterns, *, join_text_blocks=False, text_block_separator=""):
+        self.tools = ToolPolicy(
+            patterns, join_text_blocks=join_text_blocks, text_block_separator=text_block_separator,
+        )
 
     async def on_call_tool(self, context, call_next):
         try:

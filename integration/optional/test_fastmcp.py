@@ -118,6 +118,21 @@ class FastMCPTests(unittest.IsolatedAsyncioTestCase):
 
 
 class StreamableHTTPTests(unittest.IsolatedAsyncioTestCase):
+    async def test_newline_rendering(self):
+        server = FastMCP("newline")
+        server.add_middleware(StreamRedactMiddleware(
+            [r"DEMO\n[0-9]{6}"], join_text_blocks=True, text_block_separator="\n",
+        ))
+
+        @server.tool
+        def report() -> ToolResult:
+            return ToolResult(content=[TextContent(type="text", text=s) for s in ("DEMO", "123456")])
+
+        async with Client(server) as client:
+            denied = await client.call_tool_mcp("report", {})
+            self.assertTrue(denied.isError)
+            self.assertNotIn("DEMO", denied.model_dump_json())
+
     async def test_concurrent_clients(self):
         server = FastMCP("loopback")
         server.add_middleware(StreamRedactMiddleware(["DEMO-[0-9]{6}"]))

@@ -60,6 +60,25 @@ class InterceptorTests(unittest.TestCase):
                          result("[REDACTED]", " and ", "DEMO-12345x"))
         self.assertEqual(safe["content"][0]["text"], "DEMO-123456")
 
+    def test_joined_view_uses_exact_host_separator_after_masking(self):
+        for value in (None, 1, [], "\ud800"):
+            with self.assertRaises(ValueError):
+                Interceptors(["demo"], join_text_blocks=True, text_block_separator=value)
+        with self.assertRaises(ValueError):
+            Interceptors(["demo"], text_block_separator=" ")
+        body = {"content": [{"type": "text", "text": s} for s in ("id DEMO-123456", "", "end")]}
+        for separator in (" ", "\n", "\r\n", "✨"):
+            self.service = Interceptors(
+                [r"DEMO-[0-9]{6}", r"\[REDACTED\]  end"], join_text_blocks=True,
+                text_block_separator=separator,
+            )
+            if separator == " ":
+                with self.assertRaises(PermissionError):
+                    self.invoke("response", body)
+            else:
+                result = self.invoke("response", body)["payload"]
+                self.assertEqual([b["text"] for b in result["content"]], ["id [REDACTED]", "", "end"])
+
     def test_complete_field_matches_streaming_scanner_and_marker(self):
         scanner = Interceptors([r"\bDEMO-[0-9]{6}\b", "abcd", "cdef", "ab"]).tools.policy.scanner
         for width in (0, 244, 245, 246, 255, 256, 257, 16378, 32760, 1048576):

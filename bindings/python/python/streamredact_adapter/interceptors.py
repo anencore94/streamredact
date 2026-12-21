@@ -16,13 +16,17 @@ _HOOKS = (
 class ToolPolicy:
     """Shared policy for decoded tool arguments and text-only MCP results."""
 
-    def __init__(self, patterns, *, join_text_blocks=False):
+    def __init__(self, patterns, *, join_text_blocks=False, text_block_separator=""):
         if not isinstance(patterns, list) or not patterns or not all(
                 isinstance(p, str) and p for p in patterns):
             raise ValueError("configure nonempty dlp_patterns")
         if not isinstance(join_text_blocks, bool):
             raise ValueError("join_text_blocks must be boolean")
+        if not isinstance(text_block_separator, str) or (text_block_separator and not join_text_blocks):
+            raise ValueError("text_block_separator requires a string and joined text checks")
+        text_block_separator.encode("utf-8")  # Reject lone surrogates at configuration time.
         self.join_text_blocks = join_text_blocks
+        self.text_block_separator = text_block_separator
         self.policy = AgentPolicy(Scanner(patterns, []))
 
     def check(self, value):
@@ -73,15 +77,17 @@ class ToolPolicy:
         # Some hosts concatenate text blocks verbatim. Check the exact released
         # view after masking, without changing block boundaries or annotations.
         if self.join_text_blocks and len(cleaned["content"]) > 1:
-            self.check("".join(item["text"] for item in cleaned["content"]))
+            self.check(self.text_block_separator.join(item["text"] for item in cleaned["content"]))
         return cleaned
 
 
 class Interceptors:
     """Return method results. The host owns JSON-RPC errors, IDs and transport."""
 
-    def __init__(self, patterns, *, join_text_blocks=False):
-        self.tools = ToolPolicy(patterns, join_text_blocks=join_text_blocks)
+    def __init__(self, patterns, *, join_text_blocks=False, text_block_separator=""):
+        self.tools = ToolPolicy(
+            patterns, join_text_blocks=join_text_blocks, text_block_separator=text_block_separator,
+        )
 
     def handle(self, method, params=None):
         if params is None:
