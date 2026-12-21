@@ -3,6 +3,7 @@ import io
 import json
 import unittest
 
+from streamredact_adapter.agent import _audit_context
 from streamredact_adapter.interceptors import Interceptors
 
 
@@ -51,6 +52,23 @@ class InterceptorTests(unittest.TestCase):
         self.assertNotIn("DEMO-", str(out))
         self.assertEqual(str(raw).count("DEMO-"), 3)
         self.assertFalse(self.invoke("response", out["payload"])["modified"])
+
+    def test_leading_marker_checks_residue_and_preserves_json_validation(self):
+        raw = {"content": [{"type": "text", "text": "DEMO-123456 한글"}]}
+        clean = self.invoke("response", raw)["payload"]
+        self.assertEqual(clean["content"][0]["text"], "[REDACTED] 한글")
+        embedded = {"content": [], "row": r'["DEMO-123456","DEMO-12345\u0036"]'}
+        with self.assertRaises(PermissionError):
+            self.invoke("response", embedded)
+        self.service = Interceptors(["DEMO-[0-9]{6}", "REDACTED"])
+        audit = {}
+        token = _audit_context.set(audit)
+        try:
+            with self.assertRaises(PermissionError):
+                self.invoke("response", raw)
+            self.assertEqual(audit, {"rule_id": "rule/1"})
+        finally:
+            _audit_context.reset(token)
 
     def test_unsupported_and_residual(self):
         for bad in ({"content": [{"type": "image"}]}, {"content": [], "DEMO-123456": 1},
