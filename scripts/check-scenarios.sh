@@ -27,6 +27,9 @@ STREAMREDACT_TEST_NATIVE_HOOK=1 "$root/scripts/check-installed-scenarios.sh" "$p
 "$python" -I "$root/integration/optional/test_dense_masking.py" -v
 "$python" -E -s "$root/integration/optional/test_native_hook.py" -v
 "$python" -I "$root/integration/optional/test_substrate.py" -v
+PIP_CONFIG_FILE=/dev/null "$python" -I -m pip --isolated --require-virtualenv install 'openai==3.74.1' 'anthropic==2.23.0'
+"$python" -I -m pip check
+LITELLM_LOCAL_MODEL_COST_MAP=True "$python" -I "$root/integration/optional/test_litellm_clients.py" -v
 if [ "${STREAMREDACT_TEST_KAGENT:-0}" = 1 ]; then
     "$root/scripts/check-kagent-runtime.sh" "$python"
 fi
