@@ -1,5 +1,6 @@
 """Validate a complete field comparison and write per-engine trial medians."""
 
+import argparse
 import csv
 import hashlib
 import json
@@ -8,6 +9,7 @@ import sys
 from collections import defaultdict
 from itertools import product
 
+import corpus
 import fields
 import run
 
@@ -19,8 +21,10 @@ def require(condition, message):
 
 def summarize(rows):
     rows = iter(rows)
-    env = next(rows)
-    require(env["kind"] == "environment" and type(env["smoke"]) is bool, "invalid environment")
+    env = next(rows, {})
+    require(isinstance(env, dict) and env.get("kind") == "environment"
+            and type(env.get("smoke")) is bool, "invalid environment")
+    require(env.get("corpus_sha256") == corpus.fingerprint(), "control corpus mismatch")
     smoke = env["smoke"]
     policies = (1,) if smoke else (1, 32, 128)
     sizes = (1024,) if smoke else (1024, 1 << 20)
@@ -29,6 +33,7 @@ def summarize(rows):
     groups = defaultdict(dict)
     for row in rows:
         rules, engine = row["rules"], row["engine"]
+        require(type(rules) is int and rules in policies and engine in fields.ENGINES, "unknown profile")
         if row["kind"] == "controls":
             require((rules, engine) in remaining, "unexpected controls")
             remaining.remove((rules, engine))
@@ -39,7 +44,10 @@ def summarize(rows):
         require(row["kind"] == "timing", "unexpected record")
         key = rules, row["bytes"], row["workload"], row["workers"], engine
         require(row["repeat"] not in groups[key], "duplicate sample")
-        require(all(math.isfinite(row[k]) and row[k] >= 0 for k in run.METRICS), "invalid metric")
+        require(all(type(row[k]) is int for k in ("repeat", "workers", "scans", "bytes", "matches")),
+                "invalid trial counts")
+        require(all(type(row[k]) in (float, int) and math.isfinite(row[k]) and row[k] >= 0
+                    for k in run.METRICS), "invalid metric")
         require(row["ops_s"] > 0 and row["peak_rss_mib"] > 0, "missing throughput or RSS")
         require(row["p50_us"] <= row["p95_us"] <= row["p99_us"], "invalid percentiles")
         groups[key][row["repeat"]] = row
@@ -61,8 +69,41 @@ def summarize(rows):
     return result
 
 
+def comparison(report):
+    """Compare only like-for-like cells. Each condition contributes one vote."""
+    groups = defaultdict(dict)
+    for row in report:
+        key = row["rules"], row["bytes"], row["workers"], row["workload"]
+        require(row["engine"] not in groups[key], "duplicate engine")
+        groups[key][row["engine"]] = row
+    require(len(groups) == 60, "comparisons require the full matrix")
+    require(all(set(group) == set(fields.ENGINES) for group in groups.values()), "missing engine")
+    for peer in ("siphon", "regex_set"):
+        for size in (1024, 1 << 20, None):
+            subset = [group for key, group in groups.items() if size is None or key[1] == size]
+            for metric in run.METRICS:
+                pairs = [(group["stream"][metric], group[peer][metric]) for group in subset]
+                yield (peer, size, metric, sum(a < b for a, b in pairs),
+                       sum(a == b for a, b in pairs), sum(a > b for a, b in pairs))
+
+
+def markdown(report):
+    lines = ["| Peer | Bytes | Metric | Lower | Equal | Higher |",
+             "| --- | ---: | --- | ---: | ---: | ---: |"]
+    for peer, size, metric, lower, equal, higher in comparison(report):
+        lines.append(f"| {peer} | {size or 'all'} | {metric} | {lower} | {equal} | {higher} |")
+    return "\n".join(lines)
+
+
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--markdown", action="store_true",
+                        help="Count lower, equal and higher StreamRedact values by peer and field size")
+    options = parser.parse_args()
     report = summarize(json.loads(line) for line in sys.stdin)
-    writer = csv.DictWriter(sys.stdout, fieldnames=list(report[0]), lineterminator="\n")
-    writer.writeheader()
-    writer.writerows(report)
+    if options.markdown:
+        print(markdown(report))
+    else:
+        writer = csv.DictWriter(sys.stdout, fieldnames=list(report[0]), lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(report)
