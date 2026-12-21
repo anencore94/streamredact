@@ -103,3 +103,38 @@ The CSV reports the median of three benchmark means. The field-only rows
 vary the seed (logs, a repeated letter, mixed alphanumeric identifiers or
 punctuation), hit position and policy. Each iteration checks the decision
 and exact offsets. The no-rename arm only isolates the cost of that detector.
+
+## Multipart tool outputs
+
+The [pinned Go plugin](../docs/go-wasm.md#opt-into-responses-in-a-development-checkout)
+checks each part, then both the concatenation and the OpenAI adapter's
+newline-joined output. Compare the first buffered implementation
+(`632fb25`) with the borrowed path introduced here. Both use the same
+[mixed policy](../bindings/go/internal/sdktest/suite.go) and check each
+verdict. These are local SDK inspection costs on the same M2 and Go
+version as above. Each cell is the median of three Go benchmark means
+([raw data](bifrost-parts.csv)). Heap bytes measure Go allocations per
+operation, excluding native allocations.
+
+| Case | Buffer µs | Borrow µs | Buffer B/op | Borrow B/op |
+| --- | ---: | ---: | ---: | ---: |
+| short | 16.74 | 16.01 | 1872 | 1872 |
+| large | 498.81 | 429.12 | 1058894 | 2032 |
+| escape | 513.17 | 444.86 | 1058886 | 2033 |
+| split | 351.54 | 304.16 | 1058878 | 2008 |
+| json | 4282.34 | 4277.24 | 1060023 | 1060024 |
+
+The short case has 11 bytes across two output blocks. The other cases
+are approximately 1 MiB. Plain words, newline-heavy text and a protected
+ID split between blocks use borrowed chunks. Short inputs and JSON
+objects spanning blocks still need the buffered path in this implementation.
+Small differences on those controls can be run-to-run noise. The JSON
+case includes nested validation and remains expensive.
+
+Run at both revisions from the same native build as above in
+`bindings/go/bifrost` with `STREAMREDACT_TEST_BACKEND=native`:
+
+```sh
+go test -p 3 -tags streamredact_native -mod=readonly -run '^Test(TextParts|JoinedBoundaries|Responses)' \
+  -bench '^BenchmarkTextParts$' -benchmem -benchtime 250ms -count=3 .
+```
