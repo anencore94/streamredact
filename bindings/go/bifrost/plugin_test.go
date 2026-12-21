@@ -35,7 +35,11 @@ func (a account) GetKeysForProvider(context.Context, schemas.ModelProvider) ([]s
 
 func engine(t *testing.T) *dlp.Engine {
 	t.Helper()
-	policy := []byte(`{"dlp_patterns":["DEMO-[0-9]{6}"]}`)
+	return testEngine(t, []byte(`{"dlp_patterns":["DEMO-[0-9]{6}"]}`))
+}
+
+func testEngine(t *testing.T, policy []byte) *dlp.Engine {
+	t.Helper()
 	var e *dlp.Engine
 	var err error
 	if os.Getenv("STREAMREDACT_TEST_BACKEND") == "native" {

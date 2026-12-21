@@ -1,11 +1,13 @@
 package bifrostdlp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"reflect"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	dlp "github.com/anencore94/streamredact/bindings/go"
 	"github.com/anencore94/streamredact/bindings/go/internal/sdk"
@@ -51,7 +53,7 @@ func supportedResponses(request *schemas.BifrostResponsesRequest) bool {
 		item.Type, item.ID, item.Status = nil, nil, nil
 		switch kind {
 		case schemas.ResponsesMessageTypeMessage:
-			if item.Role == nil || item.Content == nil || item.Content.ContentStr == nil || item.Content.ContentBlocks != nil {
+			if item.Role == nil || item.Content == nil || !textOnly(item.Content.ContentStr, item.Content.ContentBlocks) {
 				return false
 			}
 			item.Role, item.Content = nil, nil
@@ -72,11 +74,11 @@ func supportedResponses(request *schemas.BifrostResponsesRequest) bool {
 				}
 				tool.Name, tool.Arguments = nil, nil
 			} else {
-				if tool.Output == nil || tool.Output.ResponsesToolCallOutputStr == nil {
+				if tool.Output == nil || !textOnly(tool.Output.ResponsesToolCallOutputStr, tool.Output.ResponsesFunctionToolCallOutputBlocks) {
 					return false
 				}
 				output := *tool.Output
-				output.ResponsesToolCallOutputStr = nil
+				output.ResponsesToolCallOutputStr, output.ResponsesFunctionToolCallOutputBlocks = nil, nil
 				if !reflect.ValueOf(output).IsZero() {
 					return false
 				}
@@ -98,15 +100,116 @@ func supportedResponses(request *schemas.BifrostResponsesRequest) bool {
 	return reflect.ValueOf(r).IsZero()
 }
 
+func textOnly(text *string, blocks []schemas.ResponsesMessageContentBlock) bool {
+	if text != nil {
+		return blocks == nil
+	}
+	if !directSDK || len(blocks) == 0 {
+		return false
+	}
+	for _, b := range blocks {
+		if b.Type != schemas.ResponsesInputMessageContentBlockTypeText || b.Text == nil || !utf8.ValidString(*b.Text) {
+			return false
+		}
+		b.Type, b.Text = "", nil
+		if !reflect.ValueOf(b).IsZero() {
+			return false
+		}
+	}
+	return true
+}
+
+func projectText(v *sdk.View, key string, text *string, blocks []schemas.ResponsesMessageContentBlock) {
+	if text != nil {
+		v.Pointer(key, text)
+		return
+	}
+	v.Key(key)
+	for i := range blocks {
+		if !v.Ready() {
+			return
+		}
+		v.Item()
+		v.Text("type", string(blocks[i].Type))
+		v.Pointer("text", blocks[i].Text)
+	}
+}
+
+// Check the concatenation as well as the individual fields. The pinned
+// OpenAI adapter also flattens tool output blocks with newline separators.
+// Reuse one bounded buffer for both readings, including embedded JSON.
+func inspectJoined(ctx context.Context, e *dlp.Engine, blocks []schemas.ResponsesMessageContentBlock, output bool) error {
+	if len(blocks) < 2 {
+		return nil
+	}
+	size := 0
+	if output {
+		size = len(blocks) - 1
+	}
+	for i := range blocks {
+		if len(*blocks[i].Text) > dlp.MaxFieldBytes-size {
+			return dlp.ErrInvalid
+		}
+		size += len(*blocks[i].Text)
+	}
+	data := make([]byte, 0, size)
+	for i := range blocks {
+		data = append(data, (*blocks[i].Text)...)
+	}
+	if err := inspectText(ctx, e, data); err != nil || !output {
+		return err
+	}
+	data = data[:0]
+	for i := range blocks {
+		if i > 0 {
+			data = append(data, '\n')
+		}
+		data = append(data, (*blocks[i].Text)...)
+	}
+	return inspectText(ctx, e, data)
+}
+
+func inspectText(ctx context.Context, e *dlp.Engine, data []byte) error {
+	hit, err := e.ScanChunks(ctx, data)
+	if err != nil {
+		return err
+	}
+	if hit != nil {
+		return dlp.ErrBlocked
+	}
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[') && json.Valid(trimmed) {
+		return e.InspectJSON(ctx, trimmed)
+	}
+	return nil
+}
+
 func inspectResponses(ctx context.Context, engine *dlp.Engine, r *schemas.BifrostResponsesRequest) error {
 	if !supportedResponses(r) {
 		return dlp.ErrInvalid
 	}
 	var v sdk.View
+	var err error
 	if projectResponses(r, &v) {
-		return v.Check(ctx, engine)
+		err = v.Check(ctx, engine)
+	} else {
+		err = sdk.Serialized(ctx, engine, r)
 	}
-	return sdk.Serialized(ctx, engine, r)
+	if err != nil {
+		return err
+	}
+	for i := range r.Input {
+		m := &r.Input[i]
+		if m.Content != nil {
+			err = inspectJoined(ctx, engine, m.Content.ContentBlocks, false)
+		} else if m.ResponsesToolMessage != nil && m.Output != nil {
+			err = inspectJoined(ctx, engine, m.Output.ResponsesFunctionToolCallOutputBlocks, true)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return ctx.Err()
 }
 
 // Only call after supportedResponses has checked every item and parameter.
@@ -137,13 +240,13 @@ func projectResponses(r *schemas.BifrostResponsesRequest, v *sdk.View) bool {
 			v.Text("role", string(*m.Role))
 		}
 		if m.Content != nil {
-			v.Pointer("content", m.Content.ContentStr)
+			projectText(v, "content", m.Content.ContentStr, m.Content.ContentBlocks)
 		}
 		if t := m.ResponsesToolMessage; t != nil {
 			v.Pointer("call_id", t.CallID)
 			v.Pointer("name", t.Name)
 			if t.Output != nil {
-				v.Pointer("output", t.Output.ResponsesToolCallOutputStr)
+				projectText(v, "output", t.Output.ResponsesToolCallOutputStr, t.Output.ResponsesFunctionToolCallOutputBlocks)
 			}
 		}
 	}

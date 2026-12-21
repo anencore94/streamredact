@@ -109,9 +109,21 @@ a protected key in a result and a match after 1 MiB of text all stop before
 dispatch. Each denial disables fallback. The plugin checks outgoing requests.
 It passes provider replies through unchanged.
 
-Use simple string messages, function calls with JSON object arguments and
-string function outputs. Only `Instructions`, `Store` and `MaxOutputTokens`
-are supported in Responses parameters. Omit unused fields. Content blocks,
+Use string messages, function calls with JSON object arguments and string
+function outputs. With Bifrost core v1.18.0, messages and function outputs
+can also contain a nonempty array of plain `input_text` blocks. Set only
+`Type` and `Text` on each block and leave the string alternative unset.
+
+The plugin checks each part separately and all parts concatenated within
+one field, including JSON split across parts. Bifrost's OpenAI adapter joins
+tool output parts with newlines, so the plugin checks that form too. For
+example, `["DEMO-", "123456"]` as two text values can trigger a rule for
+`DEMO-123456` even when the actual output would contain a newline. This
+conservative check can reject some otherwise harmless splits. Provider
+rewrites beyond these forms are outside the guard's scope.
+
+Only `Instructions`, `Store` and `MaxOutputTokens`
+are supported in Responses parameters. Omit unused fields. Other block types,
 extra parameters, server-side conversation references, raw bodies and opaque
 SDK items are refused. On Bifrost core v1.18.0, supported
 histories use the [direct field view](go-sdk.md) within its size and field
