@@ -4,6 +4,13 @@ Use this guide when adding StreamRedact to an application. For a walkthrough see
 
 For an MCP gateway, use the [CPEX plugin or Go handler](docs/mcp-gateway.md) from this checkout. Run the [loopback smoke test](examples/mcp/smoke.py) before connecting a tool. Enable `-sessions` only for stateful upstreams and run `scripts/check-mcp-live.sh` against the native bundle. Preserve the full request gate and withhold partial replies.
 
+For standalone FastMCP 3 foreground tools, install the checkout with
+`python -m pip install './bindings/python[fastmcp]'` in a separate environment.
+Run `python -I examples/mcp/fastmcp_demo.py` and
+`python -I integration/optional/test_fastmcp.py`. See the
+[server boundary](docs/interceptors.md#fastmcp-3-server) before deploying.
+This extra pins MCP 1.30.0 and cannot share an interpreter with MCP 2.4.0.
+
 For the Python MCP SDK 2.4.0 checkout integration, register
 [`hooks.middleware`](docs/interceptors.md#python-sdk-client) on the client for
 zero HTTP dispatch on denial. Register [`hooks.server_middleware`](docs/interceptors.md#python-sdk-server)
