@@ -647,3 +647,31 @@ wheel and 38 versus orjson. Two four-worker 1 MiB cases lost over 5%
 versus the previous wheel (escapes and dense matches). The median
 throughput ratio was 1.007 across all workloads. All 36,000 decisions
 matched the expected outcomes with no denied tool executions.
+
+## Nested tool options
+
+For a tool with a long note and a final `{"config":{"include":true}}`
+option, the strict Python decoder previously read the entire note again.
+The typed decoder now builds a private dictionary for each object and
+checks duplicate keys separately in each scope. Arrays and oversized
+trees still use the full decoder. See [the bounds](../../docs/interceptors.md)
+and [dispatch tests](../../integration/optional/test_litellm_clients.py).
+
+The same setup and commands as [the decimal comparison](#decimal-tool-arguments)
+gave these p50 / p99 times in microseconds on the `nested-last` fixture.
+Profiling 100 one-worker calls at 1 MiB attributed 79 of 87 ms to
+raw_decode before the change. The new profile took 16 ms overall.
+
+| Input | Workers | [Before 274e357](metadata-before.csv) | [After](metadata-after.csv) | [orjson control](metadata-orjson.csv) |
+| --- | ---: | ---: | ---: | ---: |
+| 256 B | 1 | 12.63 / 17.92 | 11.08 / 11.75 | 10.83 / 11.17 |
+| 256 B | 4 | 12.63 / 18.92 | 11.04 / 17.17 | 10.83 / 16.92 |
+| 1 MiB | 1 | 824 / 904 | 129 / 147 | 297 / 384 |
+| 1 MiB | 4 | 2,917 / 5,942 | 485 / 567 | 1,264 / 1,649 |
+
+All 36,000 timed decisions agreed, including no denied tool executions.
+Across all 60 workloads the median throughput ratio versus the previous
+wheel was 1.000. Throughput rose in 30 cases and fell by over 5% in five.
+Against orjson there were 27 wins and 11 losses above 5%. The gain is
+specific to these nested options. The smaller orjson controls still had
+lower median latency on both thread counts.

@@ -179,6 +179,7 @@ pub(crate) enum Scalar<'a> {
     Text(Cow<'a, str>),
     Int(i64),
     Decimal(&'a str),
+    Object(Box<ToolObject<'a>>),
     Bool(bool),
     Null,
 }
@@ -301,18 +302,18 @@ impl<'a> Document<'a> {
 /// The scan view drops nulls and booleans and converts numbers to text.
 /// For dispatch, keep typed values separate from the ordered list of keys.
 #[derive(Debug, PartialEq)]
-pub(crate) struct FlatObject<'a> {
+pub(crate) struct ToolObject<'a> {
     pub keys: Vec<Cow<'a, str>>,
     pub values: Vec<Scalar<'a>>,
 }
 
-pub(crate) fn scalar_object(input: &str) -> Option<FlatObject<'_>> {
+pub(crate) fn scalar_object(input: &str) -> Option<ToolObject<'_>> {
     let input = whitespace(input).strip_prefix('{')?;
     // Skip decoding an earlier large string if the final value already
     // requires Python. This is only a fallback hint. The full parser below
     // still validates every token and trailing JSON whitespace.
     let last = input.trim_end().strip_suffix('}')?.trim_end();
-    if last.ends_with(['}', ']']) {
+    if last.ends_with(']') {
         return None;
     }
     if last.as_bytes().last().is_some_and(u8::is_ascii_digit) {
@@ -330,20 +331,45 @@ pub(crate) fn scalar_object(input: &str) -> Option<FlatObject<'_>> {
             return None;
         }
     }
+    let mut remaining = MAX_NODES;
+    let (object, rest) = tool_object(input, 1, &mut remaining)?;
+    whitespace(rest).is_empty().then_some(object)
+}
+
+// Give each object its own duplicate-key scope. Bound speculative work
+// across the tree and let the strict Python loader handle larger shapes.
+fn tool_object<'a>(
+    input: &'a str,
+    depth: usize,
+    remaining: &mut usize,
+) -> Option<(ToolObject<'a>, &'a str)> {
+    if depth > 4 {
+        return None;
+    }
     let mut doc = Document {
         fields: Vec::new(),
         nodes: 0,
     };
     let mut values = Vec::new();
     let rest = doc.object(whitespace(input), |_, value| {
-        let (scalar, rest) = scalar(whitespace(value))?;
-        values.push(scalar);
+        *remaining = remaining.checked_sub(1)?;
+        let value = whitespace(value);
+        let (field, rest) = if let Some(body) = value.strip_prefix('{') {
+            let (nested, rest) = tool_object(body, depth + 1, remaining)?;
+            (Scalar::Object(Box::new(nested)), rest)
+        } else {
+            scalar(value)?
+        };
+        values.push(field);
         Some(rest)
     })?;
-    whitespace(rest).is_empty().then_some(FlatObject {
-        keys: doc.fields,
-        values,
-    })
+    Some((
+        ToolObject {
+            keys: doc.fields,
+            values,
+        },
+        rest,
+    ))
 }
 
 pub(crate) fn fields(input: &str) -> Option<Vec<Cow<'_, str>>> {
@@ -495,6 +521,19 @@ mod tests {
             let text = format!(r#"{{"k":{value}}}"#);
             assert_eq!(scalar_object(&text).unwrap().values, [Decimal(value)]);
         }
+        let nested = scalar_object(r#"{"x":{"x":true},"y":{"x":1},"z":{}}"#).unwrap();
+        let Object(first) = &nested.values[0] else {
+            panic!("expected object")
+        };
+        assert_eq!(first.values, [Bool(true)]);
+        for bad in [
+            r#"{"x":{"a":1,"\u0061":2}}"#,
+            r#"{"x":{"k":1},"x":2}"#,
+            r#"{"x":{"x":{"x":{"x":{}}}}}"#,
+            r#"{"x":{"k":true,}}"#,
+        ] {
+            assert!(scalar_object(bad).is_none());
+        }
         for value in ["-0", " -12", "999999999999999999"] {
             let text = format!(r#"{{"k" :  {value} }}"#);
             assert_eq!(
@@ -516,7 +555,6 @@ mod tests {
             "true0",
             "NaN",
             "nul",
-            "{}",
             "[]",
             r#"["x","y"]"#,
         ] {

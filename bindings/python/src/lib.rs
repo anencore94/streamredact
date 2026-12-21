@@ -541,12 +541,19 @@ fn preset_rules(name: &str) -> PyResult<Vec<(&'static str, &'static str, bool)>>
         .ok_or_else(|| PyValueError::new_err("unknown preset name"))
 }
 
-/// Parse a flat object of JSON scalars into a private, insertion-ordered dict.
+/// Parse a bounded object of JSON scalars into a private, insertion-ordered dict.
 #[pyfunction]
 fn _tool_scalar_object<'py>(py: Python<'py>, text: &str) -> PyResult<Option<Bound<'py, PyDict>>> {
     let Some(fields) = inspect_field(py, text.len(), || tool_arguments::scalar_object(text)) else {
         return Ok(None);
     };
+    tool_dict(py, fields)
+}
+
+fn tool_dict<'py>(
+    py: Python<'py>,
+    fields: tool_arguments::ToolObject<'_>,
+) -> PyResult<Option<Bound<'py, PyDict>>> {
     let result = PyDict::new(py);
     use tool_arguments::Scalar;
     for (key, value) in fields.keys.into_iter().zip(fields.values) {
@@ -560,6 +567,12 @@ fn _tool_scalar_object<'py>(py: Python<'py>, text: &str) -> PyResult<Option<Boun
                     return Ok(None);
                 }
                 result.set_item(key, number)?;
+            }
+            Scalar::Object(child) => {
+                let Some(nested) = tool_dict(py, *child)? else {
+                    return Ok(None);
+                };
+                result.set_item(key, nested)?;
             }
             Scalar::Bool(flag) => result.set_item(key, flag)?,
             Scalar::Null => result.set_item(key, py.None())?,
