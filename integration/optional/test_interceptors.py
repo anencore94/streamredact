@@ -1,0 +1,63 @@
+"""Check the experimental host interface without installing CPEX."""
+import io
+import json
+import unittest
+
+from streamredact_adapter.interceptors import Interceptors
+
+
+class InterceptorTests(unittest.TestCase):
+    def setUp(self):
+        self.service = Interceptors(["DEMO-[0-9]{6}"])
+
+    def invoke(self, phase, payload, **kwargs):
+        params = {"phase": phase, "event": "tools/call", "payload": payload,
+                  "name": "streamredact-check" if phase == "request" else "streamredact-mask"}
+        return self.service.handle("interceptor/invoke", {**params, **kwargs})
+
+    def test_discover_and_fail_closed(self):
+        hooks = self.service.handle("interceptors/list")["interceptors"]
+        self.assertEqual([h["type"] for h in hooks], ["validation", "mutation"])
+        self.assertTrue(all(h["mode"] == "active" and not h["failOpen"] for h in hooks))
+        self.assertFalse(self.service.handle("interceptors/list", {"event": "ping"})["interceptors"])
+        for override in [{"config": {"patterns": []}}, {"name": "streamredact-mask"}, {"event": "ping"}]:
+            with self.assertRaises(ValueError):
+                self.invoke("request", {}, **override)
+
+    def test_dispatch(self):
+        target = io.BytesIO()
+        for args in ({"q": "DEMO-123456"}, {"DEMO-123456": 0}, {"q": [r'{"k":"DEMO-12345\u0036"}']},
+                     {"q": float("nan")}, [], None):
+            payload = {"method": "tools/call", "params": {"name": "logs", "arguments": args}}
+            decision = self.invoke("request", payload)
+            if decision["valid"]:
+                target.write(json.dumps(payload).encode())
+            self.assertEqual(decision["severity"], "error")
+            self.assertNotIn("DEMO", str(decision))
+        self.assertEqual(target.tell(), 0)
+        clean = {"method": "tools/call", "params": {"name": "logs", "arguments": {"q": "한글"}}}
+        if self.invoke("request", clean)["valid"]:
+            target.write(json.dumps(clean).encode())
+        self.assertEqual(json.loads(target.getvalue()), clean)
+        clean["params"]["_meta"] = {"key": "DEMO-123456"}
+        self.assertFalse(self.invoke("request", clean)["valid"])
+
+    def test_atomic_result(self):
+        raw = {"content": [{"type": "text", "text": "한글 DEMO-123456"}],
+               "structuredContent": {"rows": ["DEMO-123456"]}, "_meta": {"copy": "DEMO-123456"}}
+        out = self.invoke("response", raw)
+        self.assertTrue(out["modified"])
+        self.assertEqual(str(out).count("[REDACTED]"), 3)
+        self.assertNotIn("DEMO-", str(out))
+        self.assertEqual(str(raw).count("DEMO-"), 3)
+        self.assertFalse(self.invoke("response", out["payload"])["modified"])
+
+    def test_unsupported_and_residual(self):
+        for bad in ({"content": [{"type": "image"}]}, {"content": [], "DEMO-123456": 1},
+                    {"content": [], "x": r'{"k":"DEMO-12345\u0036"}'}, {"content": [], "x": object()}):
+            with self.assertRaisesRegex(PermissionError, "^Tool result denied$"):
+                self.invoke("response", bad)
+
+
+if __name__ == "__main__":
+    unittest.main()

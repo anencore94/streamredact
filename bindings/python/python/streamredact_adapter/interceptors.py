@@ -1,0 +1,115 @@
+"""Experimental SEP-2624 handlers for a trusted host with decoded MCP events.
+
+The host authenticates callers, enforces message limits and rejects duplicate
+JSON keys before decoding. Never dispatch or return raw input on an exception.
+"""
+from streamredact_native import Scanner
+
+from .agent import AgentPolicy, _json_fields
+
+_HOOKS = (
+    ("streamredact-check", "validation", "request"),
+    ("streamredact-mask", "mutation", "response"),
+)
+
+
+class ToolPolicy:
+    """Shared policy for decoded tool arguments and text-only MCP results."""
+
+    def __init__(self, patterns):
+        if not isinstance(patterns, list) or not patterns or not all(
+                isinstance(p, str) and p for p in patterns):
+            raise ValueError("configure nonempty dlp_patterns")
+        self.policy = AgentPolicy(Scanner(patterns, []))
+        self._redactor()
+
+    def _redactor(self):
+        return self.policy.scanner.redactor(replacement=b"[REDACTED]")
+
+    def check(self, value):
+        for field in _json_fields(value):
+            if self.policy.inspect_tool_result(field):
+                raise ValueError("restricted field")
+
+    def _mask(self, value, depth=0):
+        if depth > 32:
+            raise ValueError("nesting limit")
+        if isinstance(value, str):
+            # A negative scan already verifies plain strings. JSON-shaped text
+            # still needs the embedded-document check even without a raw hit.
+            raw = value.encode()
+            if self.policy.scanner.scan_chunks([raw]) is None:
+                if value.lstrip().startswith(("{", "[", '"')):
+                    self.check(value)
+                return value
+            stream = self._redactor()
+            masked = (stream.push(raw) + stream.finish()).decode()
+            self.check(masked)
+            return masked
+        if isinstance(value, list):
+            return [self._mask(v, depth + 1) for v in value]
+        if isinstance(value, dict):
+            result = {}
+            for key, child in value.items():
+                if not isinstance(key, str):
+                    raise ValueError("expected string key")
+                self.check(key)
+                result[key] = self._mask(child, depth + 1)
+            return result
+        self.check(value)
+        return value
+
+    def mask_result(self, result):
+        if not isinstance(result, dict) or not isinstance(result.get("content"), list) or any(
+                not isinstance(item, dict) or item.get("type") != "text"
+                or not isinstance(item.get("text"), str) for item in result["content"]):
+            raise ValueError("expected text-only tool result")
+        return self._mask(result)
+
+
+class Interceptors:
+    """Return method results. The host owns JSON-RPC errors, IDs and transport."""
+
+    def __init__(self, patterns):
+        self.tools = ToolPolicy(patterns)
+
+    def handle(self, method, params=None):
+        if params is None:
+            params = {}
+        if not isinstance(params, dict):
+            raise ValueError("expected interceptor parameters")
+        if method == "interceptors/list":
+            return {"interceptors": [
+                {"name": name, "type": kind, "mode": "active", "failOpen": False,
+                 "hooks": [{"events": ["tools/call"], "phase": phase}]}
+                for name, kind, phase in _HOOKS if params.get("event", "tools/call") == "tools/call"
+            ]}
+        if method != "interceptor/invoke" or params.get("event") != "tools/call":
+            raise ValueError("unsupported interceptor event")
+        if params.get("config") not in (None, {}):
+            raise ValueError("per-call policy overrides are unsupported")
+        for name, kind, phase in _HOOKS:
+            if (params.get("name"), params.get("phase")) == (name, phase):
+                break
+        else:
+            raise ValueError("unsupported interceptor or phase")
+        out = {"interceptor": name, "type": kind, "phase": phase}
+        payload = params.get("payload")
+        if phase == "request":
+            try:
+                if not isinstance(payload, dict) or payload.get("method") != "tools/call":
+                    raise ValueError
+                args = payload.get("params")
+                if (not isinstance(args, dict) or not isinstance(args.get("name"), str)
+                        or not args["name"].strip() or not isinstance(args.get("arguments", {}), dict)):
+                    raise ValueError
+                self.tools.check(payload)
+            except Exception:
+                return dict(out, valid=False, severity="error",
+                            messages=[{"message": "Tool policy denied", "severity": "error"}])
+            return dict(out, valid=True)
+        try:
+            clean = self.tools.mask_result(payload)
+            return dict(out, modified=clean != payload, payload=clean)
+        except Exception:
+            raise PermissionError("Tool result denied") from None
