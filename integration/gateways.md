@@ -56,6 +56,10 @@ When the application concatenates adjacent tool results, set `dlp_join_tool_resu
 
 `StreamRedactGuardrail` implements LiteLLM's unified `apply_guardrail` interface. LiteLLM extracts the text and tool calls from Chat Completions, Anthropic Messages (`/v1/messages`) and Responses requests and replies, including streamed replies, and the guardrail checks them with the same named rules. Use it when clients reach LiteLLM through more than one API. Keep `StreamRedact` when a Chat agent transcript must be rejected for unsupported fields or checked across turns.
 
+**Tool histories on 0.3.0.** The unified hook can miss JSON-escaped matches and calls without accompanying text. Exclude untrusted tool histories until you verify the checkout fix with [the proxy suite](test_litellm_unified.py) against your LiteLLM version.
+
+**Checkout behavior with LiteLLM 1.113.0.** Leave `scan_tool_calls_as_text` enabled (default) and use `pre_call` to stop dispatch. The hook checks function names, serialized arguments when available and decoded object fields, including nested keys. It also inspects Responses function calls in the original input. It rejects malformed JSON, duplicate keys in serialized arguments and non-object arguments. Already parsed objects have lost duplicate keys and original escape spellings. A tool match blocks even in mask mode. Test custom tool formats before rollout.
+
 ```yaml
 guardrails:
   - guardrail_name: streamredact

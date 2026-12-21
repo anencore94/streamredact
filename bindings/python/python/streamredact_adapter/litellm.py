@@ -12,7 +12,7 @@ from ._chat_policy import (
     UNSUPPORTED_FIELDS as UNSUPPORTED_FIELDS,
     inspect_messages,
 )
-from .agent import AgentPolicy
+from .agent import AgentPolicy, _call_fields, _identifier, _json_fields
 from .rules import _compile_rules
 
 
@@ -118,6 +118,19 @@ class StreamRedactGuardrail(CustomGuardrail):
     streaming_buffer_until_moderated = True
     streaming_hold_tool_calls = True
 
+    @property
+    def scan_tool_calls_as_text(self):
+        # LiteLLM 1.113.0 assigns None after initialization for an unset
+        # scope. Preserve the default even for histories without user text.
+        return getattr(self, "_scan_tool_calls", True)
+
+    @scan_tool_calls_as_text.setter
+    def scan_tool_calls_as_text(self, value):
+        self._scan_tool_calls = True if value is None else value
+
+    def supports_scan_tool_calls_as_text(self):
+        return True
+
     def __init__(self, **kwargs):
         from .findings import unified_rules
 
@@ -165,16 +178,45 @@ class StreamRedactGuardrail(CustomGuardrail):
             if hit is not None:
                 self._deny(input_type, hit[0])
             out.append(text)
-        for call in inputs.get("tool_calls") or []:
-            function = call.get("function") if isinstance(call, dict) else getattr(call, "function", None)
-            for part in (_field(function, "name"), _field(function, "arguments")):
-                if isinstance(part, str):
-                    hit = self.rules.first(part.encode("utf-8", errors="surrogatepass"))
+        for function in _functions(inputs, request_data, input_type):
+            try:
+                for part in _function_fields(function):
+                    hit = self.rules.first(part.encode("utf-8"))
                     if hit is not None:
-                        self._deny(input_type, hit[0])
+                        break
+                else:
+                    continue
+            except (ValueError, TypeError, RecursionError):
+                raise GuardrailRaisedException(guardrail_name=self.guardrail_name,
+                                              message="Unsupported DLP tool call") from None
+            self._deny(input_type, hit[0])
         if texts:
             inputs["texts"] = out
         return inputs
+
+
+def _functions(inputs, request_data, input_type):
+    # Some Responses configurations expose history as raw input items only.
+    # Always inspect those calls, even when extracted text is present.
+    if input_type == "request" and isinstance(request_data, dict):
+        items = request_data.get("input")
+        if isinstance(items, list):
+            for item in items:
+                if _field(item, "type") == "function_call":
+                    yield item
+    for call in inputs.get("tool_calls") or []:
+        yield _field(call, "function")
+
+
+def _function_fields(function):
+    """Use the same raw and decoded JSON semantics as the agent hook."""
+    name = _field(function, "name")
+    arguments = _field(function, "arguments")
+    if isinstance(arguments, dict):
+        yield _identifier(name)
+        yield from _json_fields(arguments)
+    else:
+        yield from _call_fields(name, arguments)
 
 
 def _field(value, name):

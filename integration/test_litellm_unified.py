@@ -207,6 +207,63 @@ class BlockMode(unittest.TestCase):
                     self.assertNotIn(AWS.encode(), reply)
                     self.assertEqual(self.provider.snapshot(), before)
 
+    def test_decoded_tool_argument(self):
+        for route in ROUTES:
+            data = json.loads(transcript("anthropic" if route == "messages" else route))
+            data["model"] = "demo"
+            for stream in (False, True):
+                data["stream"] = stream
+                for allowed, args in [
+                    (True, r'{"note":"PROJECT-ORIO\u0058"}'),
+                    (False, r'{"note":"PROJECT-ORIO\u004e"}'),
+                    (False, r'{"rows":[{"PROJECT-ORIO\u004e":1}]}'),
+                ]:
+                    if route == "chat":
+                        data["messages"][1]["tool_calls"][0]["function"]["arguments"] = args
+                    elif route == "responses":
+                        data["input"][1]["arguments"] = args
+                    else:
+                        data["messages"][1]["content"][0]["input"] = json.loads(args)
+                    with self.subTest(route=route, stream=stream, allowed=allowed, args=args):
+                        before = self.provider.snapshot()
+                        status, reply = call(self.port, ROUTES[route][0], data)
+                        if allowed:
+                            self.assertEqual(status, 200, reply[:300])
+                            self.assertEqual(self.provider.snapshot()[2], before[2] + 1)
+                        else:
+                            self.assertEqual(self.provider.snapshot(), before)
+                            self.assertEqual(status, 400, reply[:300])
+                            self.assertIn(b"pattern/0", reply)
+
+    def test_tool_only_history(self):
+        for route in ("chat", "responses"):
+            data = json.loads(transcript(route))
+            data["model"] = "demo"
+            key = "messages" if route == "chat" else "input"
+            data[key] = [data[key][1]]
+            item = data[key][0]
+            function = item["tool_calls"][0]["function"] if route == "chat" else item
+            function["arguments"] = r'{"note":"PROJECT-ORIO\u004e"}'
+            with self.subTest(route=route):
+                before = self.provider.snapshot()
+                status, reply = call(self.port, ROUTES[route][0], data)
+                self.assertEqual(self.provider.snapshot(), before)
+                self.assertEqual(status, 400, reply[:300])
+                self.assertIn(b"pattern/0", reply)
+
+    def test_invalid_chat_arguments_never_dispatched(self):
+        data = json.loads(transcript("chat"))
+        data["model"] = "demo"
+        function = data["messages"][1]["tool_calls"][0]["function"]
+        for value in ('{"note":', '{"note":"a","note":"b"}', '["note"]'):
+            with self.subTest(value=value):
+                function["arguments"] = value
+                before = self.provider.snapshot()
+                status, reply = call(self.port, ROUTES["chat"][0], data)
+                self.assertEqual(self.provider.snapshot(), before)
+                self.assertEqual(status, 400, reply[:300])
+                self.assertIn(b"Unsupported DLP tool call", reply)
+
     def test_large_chat_tool_argument(self):
         data = json.loads(transcript("chat"))
         data["model"] = "demo"
