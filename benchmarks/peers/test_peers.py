@@ -25,6 +25,31 @@ class ComparisonTests(unittest.TestCase):
             report = field_report.summarize(json.loads(line) for line in source)
         self.assertEqual(len(report), 180)
 
+    def test_optimized_field_comparison(self):
+        with (RESULTS / "fields-optimized.jsonl").open() as source:
+            report = field_report.summarize(json.loads(line) for line in source)
+        rows = list(field_report.comparison(report))
+        self.assertIn(("regex_set", 1024, "p50_us", 28, 2, 0), rows)
+        self.assertIn(("regex_set", 1024, "p99_us", 23, 1, 6), rows)
+        self.assertIn(("regex_set", None, "peak_rss_mib", 0, 0, 60), rows)
+        self.assertIn(("siphon", None, "p50_us", 60, 0, 0), rows)
+
+    def test_field_table_counts_ties_and_keeps_metric_direction(self):
+        with (RESULTS / "fields.jsonl").open() as source:
+            report = field_report.summarize(json.loads(line) for line in source)
+        for row in report:
+            row.update(dict.fromkeys(run.METRICS, 1))
+            if row["engine"] == "stream" and row["bytes"] == 1024:
+                row.update(p50_us=0.5, ops_s=2)
+        rows = list(field_report.comparison(report))
+        self.assertEqual(len(rows), 36)
+        self.assertIn(("siphon", None, "p50_us", 30, 30, 0), rows)
+        self.assertIn(("regex_set", 1024, "ops_s", 0, 0, 30), rows)
+        self.assertIn(("regex_set", 1048576, "ops_s", 0, 30, 0), rows)
+        for invalid in (report[:-1], report + report[:1]):
+            with self.assertRaises(ValueError):
+                field_report.markdown(invalid)
+
     def test_window_comparisons(self):
         for tag in ("v030", "before"):
             remaining = set(product((1, 32, 128), (1024, 1 << 20), (1, 4),
@@ -58,15 +83,21 @@ class ComparisonTests(unittest.TestCase):
 
         with (
             patch.object(run, "native", native),
-            patch.object(run, "metadata", return_value={}),
+            patch.object(run, "metadata", return_value={"corpus_sha256": corpus.fingerprint()}),
             patch.object(fields, "subprocess"),
         ):
             rows = list(fields.compare(smoke=True))
-        self.assertEqual(len(field_report.summarize(rows)), 30)
-        for invalid in (rows[:-1], rows + [rows[-1]], rows[:1] + rows[2:]):
+        summary = field_report.summarize(rows)
+        self.assertEqual(len(summary), 30)
+        with self.assertRaisesRegex(ValueError, "full matrix"):
+            field_report.markdown(summary)
+        with self.assertRaisesRegex(ValueError, "corpus"):
+            field_report.summarize([rows[0] | {"corpus_sha256": "wrong"}, *rows[1:]])
+        for invalid in ([], rows[:-1], rows + [rows[-1]], rows[:1] + rows[2:]):
             with self.assertRaises(ValueError):
                 field_report.summarize(invalid)
-        for changes in ({"scans": 0}, {"sha256": "other"}, {"p99_us": 0}, {"ops_s": float("nan")}):
+        for changes in ({"scans": 0}, {"sha256": "other"}, {"p99_us": 0}, {"ops_s": float("nan")},
+                        {"repeat": False}, {"workers": True}, {"p50_us": True}):
             with self.assertRaises(ValueError):
                 field_report.summarize(rows[:-1] + [rows[-1] | changes])
 
