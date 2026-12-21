@@ -23,6 +23,8 @@ def service(middleware=None, extensions=None, *, tool_name="read"):
     def read(path: str) -> str:
         """Read a synthetic file."""
         calls.append(path)
+        if path == "statement":
+            return "Card 4111 1111 1111 1111"
         if path == "error":
             raise RuntimeError("synthetic failure DEMO-123456")
         if path == "embedded":
