@@ -143,3 +143,58 @@ func TestFieldLoad(t *testing.T) {
 		return scan
 	})
 }
+
+// BenchmarkLongFields separates the cost of a final hit from the cost of
+// tokenizing a long undelimited identifier in the same decoded tool result.
+func BenchmarkLongFields(b *testing.B) {
+	ctx := context.Background()
+	for _, cfg := range []struct{ name, config string }{
+		{"mixed", policy},
+		{"withoutRename", bytesToPolicyWithoutRename(b)},
+	} {
+		e, err := fixtureEngine(ctx, []byte(cfg.config), 1)
+		if err != nil {
+			b.Fatal(err)
+		}
+		for _, f := range []struct{ name, seed string }{
+			{"logs", "Logs OK."}, {"word", "x"}, {"opaque", "Ab_9k2zm"}, {"spaced", "Ab9_-8Y."},
+		} {
+			for _, outcome := range []string{"near", "head", "tail"} {
+				data := bytes.Repeat([]byte(f.seed), (1<<20)/len(f.seed))
+				pos := len(data) - 11
+				if outcome == "head" {
+					pos = 0
+				}
+				if outcome == "near" {
+					copy(data[pos:], "DEMO-12345x")
+				} else {
+					copy(data[pos:], "DEMO-123456")
+				}
+				b.Run(cfg.name+"/"+f.name+"/"+outcome, func(b *testing.B) {
+					b.SetBytes(int64(len(data)))
+					for b.Loop() {
+						hit, err := e.ScanChunks(ctx, data)
+						if err != nil || (hit == nil) != (outcome == "near") || (hit != nil && (int(hit.Start) != pos || int(hit.End) != pos+11)) {
+							b.Fatal(hit, err)
+						}
+					}
+				})
+			}
+		}
+		e.Close()
+	}
+}
+
+func bytesToPolicyWithoutRename(b *testing.B) string {
+	b.Helper()
+	var settings map[string]any
+	if err := json.Unmarshal([]byte(policy), &settings); err != nil {
+		b.Fatal(err)
+	}
+	delete(settings, "dlp_rename_tokens")
+	raw, err := json.Marshal(settings)
+	if err != nil {
+		b.Fatal(err)
+	}
+	return string(raw)
+}

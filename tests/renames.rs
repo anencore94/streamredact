@@ -79,3 +79,43 @@ fn reset_on_unknown_literal_keeps_the_next_window() {
         );
     }
 }
+
+#[test]
+fn oversized_word_prefix_preserves_delimiters_pending_words_and_offsets() {
+    let index = Arc::new(RenameIndex::compile(&[SOURCE], 12).unwrap());
+    let renamed = b"def cost(n): return n * 137 + 1234567";
+    for size in [127, 128, 129, 191, 192, 511, 512, 513, 1023, 65536] {
+        let run: Vec<_> = b"Ab3_x9Z".iter().copied().cycle().take(size).collect();
+        for delimiter in [b' ', b'!', b'\n', 0xff] {
+            let mut scan = index.scan();
+            scan.push(b"def old");
+            scan.push(&run);
+            let mut rest = vec![delimiter];
+            rest.extend_from_slice(renamed);
+            scan.push(&rest);
+            let start = 7 + size + 1;
+            assert_eq!(
+                scan.finish(),
+                Some(Hit {
+                    rule: 0,
+                    start,
+                    end: start + renamed.len()
+                })
+            );
+        }
+    }
+    // Every possible byte in a long block must agree with scalar tokenization.
+    for byte in 0..=255 {
+        let mut input = vec![b'z'; 700];
+        input.push(byte);
+        input.extend_from_slice(renamed);
+        input.extend_from_slice(&[b' '; 512]);
+        let mut single = index.scan();
+        single.push(&input);
+        let mut pieces = index.scan();
+        for part in input.chunks(31) {
+            pieces.push(part);
+        }
+        assert_eq!(single.finish(), pieces.finish(), "byte {byte}");
+    }
+}
