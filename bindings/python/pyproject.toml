@@ -5,7 +5,7 @@ build-backend = "maturin"
 [project]
 name = "streamredact"
 authors = [{name = "Jaeyeon Kim"}]
-version = "0.2.2"
+version = "0.3.0"
 description = "Redact sensitive bytes across stream chunks and check requests before dispatch"
 readme = "../python/README.md"
 requires-python = ">=3.10"

@@ -2,6 +2,13 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Before 1.0, a minor release may change public APIs; each change is listed here. Python and Rust share a version from 0.2.0.
 
+## StreamRedact 0.3.0 — 2026-12-21
+
+- **Streaming JSON.** Select up to 128 compatible string paths and apply an optional sibling condition. Rust and Python expose the filter directly. The native Go binding is available from the tagged source. [Examples and limits](docs/json-stream.md).
+- **ContextForge.** Install `streamredact[contextforge]==0.3.0` to block prohibited tool arguments before dispatch and mask text results, structured content and metadata. The plugin is opt-in.
+- **MCP relay.** Build the native Go handler or loopback CLI from source. The relay holds requests before dispatch, sanitizes JSON and SSE replies, and optionally isolates sessions. It has a 16 MiB message limit and does not resume SSE streams. [Deployment guide](docs/mcp-gateway.md).
+- **Examples and tests.** Try [image and audio redaction](docs/json-and-media.md) and compare [gateway measurements](benchmarks/mcp/README.md). Media processing requires separate dependencies.
+
 ## StreamRedact 0.2.2 — 2026-12-17
 
 - **LiteLLM request masking.** Version 0.2.2 masks matches beyond the first 1,000 in a field. The reporting cap still applies to scan findings. If you use PyPI 0.2.1, keep the default block action for dense fields and [check the installed masker](integration/gateways.md#check-the-installed-request-masker) before switching.

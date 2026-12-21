@@ -11,7 +11,7 @@ Use Rust 1.85 or newer. To experiment without installing Rust, [open the browser
 ```sh
 cargo new --bin redact-example
 cd redact-example
-cargo add streamredact@0.2.2
+cargo add streamredact@0.3.0
 ```
 
 Replace `src/main.rs` with this complete program. Run `cargo run --quiet` to print `ticket [ID] closed`.
@@ -45,3 +45,7 @@ Decode structured fields before inspection and re-encode them for transport. Kee
 [API documentation](https://docs.rs/streamredact) · [Python and CLI](https://pypi.org/project/streamredact/) · MIT
 
 Migrating from stream-dlp 0.2.0? Change the dependency to `streamredact` and replace `stream_dlp::` imports with `streamredact::`.
+
+## JSON stream filtering in 0.3.0
+
+Select multiple JSON string paths and optionally match a sibling field. The filter decodes escapes on selected strings and preserves untouched bytes. Discard partial output on failure. For zero upstream bytes on denial, inspect the full request before dispatch. See the [JSON guide](https://github.com/anencore94/streamredact/blob/v0.3.0/docs/json-stream.md).
