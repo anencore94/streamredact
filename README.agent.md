@@ -4,6 +4,14 @@ Use this guide when adding StreamRedact to an application. For a walkthrough see
 
 For an MCP gateway, use the [CPEX plugin or Go handler](docs/mcp-gateway.md) from this checkout. Run the [loopback smoke test](examples/mcp/smoke.py) before connecting a tool. Enable `-sessions` only for stateful upstreams and run `scripts/check-mcp-live.sh` against the native bundle. Preserve the full request gate and withhold partial replies.
 
+For the Python MCP SDK 2.4.0 checkout integration, register
+[`hooks.middleware`](docs/interceptors.md#python-sdk-client) on the client for
+zero HTTP dispatch on denial. Register [`hooks.server_middleware`](docs/interceptors.md#python-sdk-server)
+on the server to stop tool execution for unmodified clients. A server-only
+check receives the request bytes. Test both placements with
+`python -I integration/optional/test_mcp_client.py` after installing the
+checkout, `mcp==2.4.0` and `uvicorn`.
+
 ## Choose the output contract first
 
 Place the filter where the application already has the field. Skip intermediate JSON encoding and parsing when the input is plain bytes or decoded text. Keep required protocol decoding and final serialization. [Compare filter placement](benchmarks/json-placement.md) before attributing a speedup to the matcher.
