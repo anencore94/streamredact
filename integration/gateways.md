@@ -101,6 +101,43 @@ This checks one field locally. Verify the configured route and provider separate
 
 The [live proxy tests](test_litellm_unified.py) count accepted connections, body bytes and complete POSTs at a loopback provider. They check all three client routes, plus a Chat function call with a 1 MiB argument. For streamed replies the mock splits a synthetic protected value across two SSE events. The client checks the denial and both halves of the value. A clean control reconstructs the text from deltas and checks the terminal event for the client protocol.
 
+### Official Python clients
+
+An HTTP success and a clean end of iteration can still mean **denied**.
+In the [loopback SDK tests](optional/test_litellm_clients.py), LiteLLM emits
+a single `response.failed` event for a blocked streaming Responses reply.
+The OpenAI Python SDK yields that event without raising. Wait for the
+complete result before showing text or executing a proposed tool.
+
+```python
+from streamredact_adapter.responses import completed_response
+
+# client is an OpenAI client pointed at the guarded LiteLLM proxy.
+with client.responses.create(model="demo", input="lookup", stream=True) as events:
+    response = completed_response(events)
+print(response.output_text)
+```
+
+With AsyncOpenAI, use `async with await client.responses.create(...)` and
+`await completed_response_async(events)` from the same module. Treat
+`ResponseNotCompleted`, SDK errors and interruptions as failures. Avoid
+automatic replay, since the provider may already have processed the request.
+These checkout helpers discard deltas and require one final successful
+completion. Keep the guardrail enabled for content inspection and validate
+tool arguments and permissions separately.
+
+With the checkout wheel and LiteLLM proxy installed, run from the repository root:
+
+```sh
+python -m pip install 'openai==3.74.1' 'anthropic==2.23.0'
+LITELLM_LOCAL_MODEL_COST_MAP=True python -I integration/optional/test_litellm_clients.py -v
+```
+
+The suite exercises Chat Completions, Responses and Anthropic Messages with
+streaming on and off. A denied encoded input opens zero provider connections.
+A masked input retains a near miss. A denied reply costs one provider call
+and exposes neither private text nor tool fragments. All traffic stays local.
+
 ### Verify tool replies
 
 Run the following from a development checkout in an isolated Python 3.12
