@@ -124,3 +124,30 @@ by avoiding an unnecessary transformed string. With 32 matches per KiB,
 the hook took 2412.96 µs and the CPython reference took 2350.92 µs.
 One run does not establish a ranking. Some small-input tail latencies
 increased. The fixture does not measure network latency or peak memory.
+
+## Fixed-width marker replacement
+
+[Baseline](markers-before.csv) · [Candidate](markers-after.csv) · [Workload](hooks.py)
+
+The original marker writer repeated a regex search from one byte past
+each hit. For eligible fixed-width rules the writer now verifies candidate
+positions in batches using the same column tables as deletion. This keeps
+overlapping matches in one group and writes separate markers for adjacent
+matches. Variable-width rules retain their original matcher.
+
+The baseline uses the db69d32 wheel with the same hook and Rust marker
+writer as 3e2679d. Both runs used the same Apple M2, CPython 3.12 and
+CPEX 0.1.4 environment and the decoded hook procedure above.
+One 1 MiB text block with 32 matches per KiB contains 32,768 replacements.
+
+| Hits per KiB | Baseline p50 µs | Candidate p50 µs | Baseline p99 µs | Candidate p99 µs |
+| ---: | ---: | ---: | ---: | ---: |
+| 0 | 52.67 | 56.12 | 74.04 | 71.04 |
+| 1 | 362.38 | 241.60 | 414.50 | 284.08 |
+| 32 | 2245.60 | 472.48 | 2446.83 | 611.71 |
+
+The dense case improved 4.75× at the median. The clean case skips marker
+replacement and measured 6.6% slower. The 256-byte control also increased
+from 5.17 to 5.38 µs. The CPython control is case-sensitive and uses only
+uppercase fixtures. Treat it as a timing reference for these bytes. It does
+not implement the hook's complete policy.
