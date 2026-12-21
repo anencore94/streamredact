@@ -121,6 +121,41 @@ impl Scanner {
         ChatStream(Some(chat::Chat::new(Arc::clone(&self.0))))
     }
 
+    /// Preserve the Python reporter's fresh-field boundary at each restart.
+    /// Overlapping groups belong to the streaming replacer, not this API.
+    fn _mask_named(
+        &self,
+        py: Python<'_>,
+        data: &Bound<'_, PyBytes>,
+        markers: Vec<Bound<'_, PyBytes>>,
+    ) -> PyResult<Option<(Vec<u8>, Vec<u8>)>> {
+        let input = data.as_bytes();
+        let markers: Vec<_> = markers.iter().map(|m| m.as_bytes()).collect();
+        py.detach(|| {
+            let mut cursor = 0;
+            let mut out = Vec::new();
+            let mut ids = Vec::new();
+            while cursor < input.len() {
+                let Some(hit) = self.0.first_match(&input[cursor..]) else {
+                    break;
+                };
+                let marker = markers
+                    .get(hit.rule)
+                    .ok_or_else(|| PyValueError::new_err("missing rule marker"))?;
+                out.extend_from_slice(&input[cursor..cursor + hit.start]);
+                out.extend_from_slice(marker);
+                // Policy compilation caps the number of rules at 128.
+                ids.push(hit.rule as u8);
+                cursor += hit.end;
+            }
+            if ids.is_empty() {
+                return Ok(None);
+            }
+            out.extend_from_slice(&input[cursor..]);
+            Ok(Some((out, ids)))
+        })
+    }
+
     /// None requests full decoding. A recognized call returns zero or one rule.
     fn _tool_rules(&self, py: Python<'_>, name: &str, text: &str) -> Option<Vec<usize>> {
         py.detach(|| {
