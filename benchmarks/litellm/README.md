@@ -540,3 +540,43 @@ orjson in 39/52. All 13 losses to orjson were small inputs. All
 31,200 timed calls agreed on the expected verdict, with no execution
 on denied inputs. The adapter separately rejects non-JSON types,
 aliases and cycles. Those inputs are outside this timing comparison.
+
+## Messages stream validation
+
+A streamed Messages turn supplies both partial JSON and SDK snapshots.
+The guard checks the raw deltas against the final input before dispatch.
+In a cProfile run of 30 clean 1 MiB inputs with 8,192-character fragments,
+Python JSON decoding took 25 of 31 ms. With 256-character fragments,
+event handling dominated. The new path handles active tool deltas
+directly, validates flat ASCII JSON scalars in Rust and retains the
+strict Python decoder for other shapes.
+
+Run the current [harness](mcp_arguments.py) with the wheel at
+`902d895` and the candidate installed in turn.
+
+```sh
+python -I benchmarks/litellm/mcp_arguments.py --messages stream
+```
+
+On the same M2 setup, each run replays synthetic SDK-style events
+and a final Anthropic SDK Message. It includes stream validation, MCP
+argument checks, LiteLLM conversion, in-memory tool execution for allowed
+calls and result checks. It excludes SDK event construction, network and
+model latency. Fragment limits count Python characters. On ASCII input
+the same numbers also count bytes.
+
+| Clean 1 MiB | Workers | [Before](stream-before.csv) p50 / p99 µs | [After](stream-after.csv) p50 / p99 µs |
+| --- | ---: | ---: | ---: |
+| 256 characters | 1 | 2,081 / 2,985 | 824 / 934 |
+| 256 characters | 4 | 8,187 / 12,458 | 3,289 / 3,477 |
+| 8,192 characters | 1 | 907 / 1,216 | 191 / 238 |
+| 8,192 characters | 4 | 3,625 / 4,212 | 751 / 967 |
+
+Both wheels passed all 14,400 timed decisions per run, including zero
+executions on denied calls. Throughput rose in 68 of 72 cases. The four
+losses were literal Korean inputs on the Python fallback, all below 3%.
+Dense one-MiB denials at four workers and 256-character fragments
+had higher median latency (2,243 to 2,337 µs) even as throughput rose.
+The [SDK tests](../../integration/optional/test_litellm_clients.py)
+also cover truncation, duplicate keys, wrong block indices and mismatched
+terminal snapshots with both synchronous and asynchronous streams.
