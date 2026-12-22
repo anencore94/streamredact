@@ -1,0 +1,32 @@
+# OpenTelemetry Collector loopback example for integration/logs/forwarder.py.
+# Start forwarder.py with:
+#   --listen 127.0.0.1:4319 --otlp-upstream http://127.0.0.1:14318/v1/logs
+# The collector exports OTLP/HTTP JSON to the forwarder. The default
+# otlphttp protobuf encoding is rejected with HTTP 415 by the forwarder.
+# Keep this pipeline free of any direct exporter to the real backend.
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 127.0.0.1:4317
+      http:
+        endpoint: 127.0.0.1:4318
+
+processors:
+  batch:
+
+exporters:
+  otlphttp/streamredact:
+    endpoint: http://127.0.0.1:4319
+    encoding: json
+    compression: none
+    timeout: 5s
+    retry_on_failure:
+      enabled: false
+
+service:
+  pipelines:
+    logs:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [otlphttp/streamredact]
