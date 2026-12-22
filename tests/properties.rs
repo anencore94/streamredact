@@ -64,6 +64,15 @@ const FRAGMENTS: &[&[u8]] = &[
     b"010-1234-5678",
     b"900101-1234567",
     b"4111 1111 1111 1111",
+    b"alice@example.com",
+    b"alice\\@example.com",
+    b"GB82WEST12345698765432",
+    b"DE89 3704 0044 0532 0130 00",
+    b"+1 415 555 2671",
+    b"+44 20 7946 0958",
+    b"account number: 001234567890",
+    b"routing number: 021000021",
+    b"SWIFT/BIC: DEUTDEFF500",
 ];
 
 fn text(rng: &mut Rng) -> Vec<u8> {
@@ -115,7 +124,11 @@ type Pair = (&'static str, &'static str, usize);
 type Case = (String, Vec<String>, Vec<Pair>);
 
 fn policies() -> Vec<Case> {
-    let all = presets::expand(&["secrets", "pii-kr"], &[r"\bDEMO-[0-9]{6}\b"]).unwrap();
+    let all = presets::expand(
+        &["secrets", "pii-kr", "pii-global", "finance"],
+        &[r"\bDEMO-[0-9]{6}\b"],
+    )
+    .unwrap();
     // The reference matcher has no checksum support, so drop Luhn rules from
     // the differential set. Checksum behavior has its own split test below.
     let no_luhn: Vec<String> = all
@@ -191,7 +204,7 @@ fn chunking_never_changes_the_verdict_and_fast_paths_match_the_reference() {
 
 #[test]
 fn checksum_rules_are_split_invariant() {
-    let rules = presets::expand(&["pii-kr"], &[]).unwrap();
+    let rules = presets::expand(&["pii-kr", "finance"], &[]).unwrap();
     let policy = Policy::compile_with_luhn(&rules.patterns(), &[], &rules.luhn).unwrap();
     for seed in 0..cases() {
         let mut rng = Rng(seed ^ 0xc4ec);

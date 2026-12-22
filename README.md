@@ -88,7 +88,7 @@ Inspect tool calls before dispatch or tool results before they enter model conte
 
 Expect **4 correct blocks, 4 correct allows, 0 misses and 0 false alarms** across eight synthetic cases. Try the [team pilot](docs/pilot.md) to score your own labeled cases locally and export counts and mismatched line numbers.
 
-**1. Scan a repository before an agent reads it.** Built-in [presets](docs/presets.md) cover common API keys, private keys, JWTs and Korean personal data. Findings show the rule and position, never the value. The exit status is 1 when anything matches.
+**1. Scan a repository before an agent reads it.** Built-in [presets](docs/presets.md) cover common API keys, private keys, JWTs, global contact details, financial identifiers and Korean personal data. Findings show the rule and position, never the value. The exit status is 1 when anything matches.
 
 ```sh
 streamredact scan --preset secrets --preset pii-kr .
@@ -300,6 +300,7 @@ Rust 1.85 or newer is required for the core. Run `cargo test --locked --release 
 
 | Usage scenario | Expected outcome | Executable test |
 | --- | --- | --- |
+| A payment tool receives international contact or account details. | Opt in to `pii-global` or `finance`, with one checksum check for shared card rules. | [Rule limits](docs/presets.md#pii-global) · [Split tests](tests/presets.rs) · [Python](integration/test_presets.py) |
 | A team replays labeled tool calls, results and Chat inputs before enabling a policy. | The CLI emits counts and mismatched line numbers, exits 1 for a mismatch and rejects invalid rows with exit 2. | [Pilot](docs/pilot.md) · [Installed CLI tests](integration/test_evaluate.py) |
 | A tool returns a long token before a renamed code excerpt or a protected ID. | Skip only verified word bytes. Retain the delimiter, rule and original byte offsets across reads. | [All delimiter bytes](tests/renames.rs) · [Go and Bifrost timings](benchmarks/bifrost-responses.md#long-identifier-cost) |
 | A coding agent streams a large public file, then sends a protected excerpt split across two reads. | The scanner skips only regions that cannot match. Exact and renamed code retain the same verdict, rule and original byte range across reads. | [Differential tests](tests/fast_paths.rs) · [Load and allocation measurements](benchmarks/embedding.md) |

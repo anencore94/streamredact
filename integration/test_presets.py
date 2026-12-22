@@ -22,9 +22,13 @@ CARD_BAD = "4111 1111 1111 1112"
 RRN = "900101-" + "1234567"
 
 
+def emails_escaped():
+    return r'{"email":"alice\u0040example.com"}'
+
+
 class PresetPolicyTests(unittest.TestCase):
     def test_native_module_lists_presets_and_rejects_unknown_names(self):
-        self.assertEqual(preset_names(), ["secrets", "pii-kr"])
+        self.assertEqual(preset_names(), ["secrets", "pii-kr", "pii-global", "finance"])
         rules = preset_rules("pii-kr")
         self.assertIn(("payment-card", rules[-1][1], True), rules)
         with self.assertRaises(ValueError):
@@ -46,6 +50,36 @@ class PresetPolicyTests(unittest.TestCase):
         self.assertFalse(agent.inspect_tool_call("upload", json.dumps({"card": CARD_BAD})))
         self.assertTrue(agent.inspect_tool_result(f"export AWS_ACCESS_KEY_ID={AWS}"))
         self.assertFalse(agent.inspect_tool_result("All tests passed."))
+
+    def test_global_and_finance_presets_are_loaded_by_native_and_policy_paths(self):
+        email = "alice@example.com"
+        iban = "GB82" + "WEST12345698765432"
+        phone = "+1 415 " + "555 2671"
+        account = "account number: " + "001234567890"
+        patch = r"\bPROJECT-X\b"
+        patterns, luhn, names = expand_presets(["pii-global", "finance"], [patch], [])
+        self.assertEqual(luhn, [len(patterns) - 1])
+        scanner = Scanner(patterns, [], luhn=luhn)
+        for text, rule in [
+            (email, "pii-global/email"),
+            (iban, "pii-global/iban"),
+            (phone, "pii-global/international-phone"),
+            (account, "finance/bank-account-number"),
+            (CARD, "finance/payment-card"),
+        ]:
+            hit = scanner.scan_chunks([text[:7].encode(), text[7:].encode()])
+            self.assertIsNotNone(hit, text)
+            self.assertEqual(names[hit[0]], rule)
+        self.assertIsNone(Scanner(patterns, [], luhn=luhn).scan_chunks([emails_escaped().encode()]))
+        self.assertIsNone(Scanner(patterns, [], luhn=luhn).scan_chunks([f"pay {CARD_BAD}".encode()]))
+        agent = _compile_rules({"dlp_presets": ["pii-global", "finance"], "dlp_agent_mode": True})
+        self.assertTrue(agent.inspect_tool_result(f"email {email}"))
+        self.assertTrue(agent.inspect_tool_call("upload", json.dumps({"iban": iban})))
+        self.assertTrue(agent.inspect_tool_result(f"pay {CARD}"))
+        self.assertFalse(agent.inspect_tool_result(f"pay {CARD_BAD}"))
+        self.assertTrue(agent.inspect_tool_call("upload", emails_escaped()))
+        _, checks, labels = expand_presets(["finance", "pii-kr"], [])
+        self.assertEqual([labels[i] for i in checks], ["finance/payment-card"])
 
     def test_policy_file_accepts_presets_and_rejects_invalid_lists(self):
         with TemporaryDirectory() as temp:
@@ -183,6 +217,7 @@ class ScanCliTests(unittest.TestCase):
         code, out, _ = self.run_cli("presets")
         self.assertEqual(code, 0)
         self.assertIn("pii-kr/payment-card  [Luhn]", out)
+        self.assertIn("finance/payment-card  [Luhn]", out)
         self.assertEqual(self.run_cli("presets", "nope")[0], 2)
 
     def test_scan_errors_do_not_echo_untrusted_policy_fields_or_paths(self):
