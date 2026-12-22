@@ -1,19 +1,30 @@
 # StreamRedact
 
-**Redact before you serialize. Skip the extra JSON round trip.**
+**Redact sensitive bytes before they leave your stream.**
 
-A log producer already has the message. Filter it there and encode the result once. For plain byte streams, StreamRedact can replace `DEMO-12` followed by `3456` with `[ID]` across reads without building a JSON document or waiting for the whole field.
+Embed a Rust inspection engine in an agent, gateway or log exporter. It matches across chunks, masks selected JSON strings without building an object tree, and lets you block a request before opening the upstream connection.
 
-| What the application does | With intermediate JSON | Directly on the field | Speedup |
+```text
+Agent or gateway → final edits → serialize → StreamRedact → compress / sign → TLS → provider
+                                            ^ inspect the outgoing body here
+```
+
+An MCP interceptor can decide **whether this tool may run**. StreamRedact can check **what will actually leave** after the last rewrite. Use it inside a hook, at the final write, or at both boundaries. No gateway is required.
+
+**[Choose an integration point](docs/egress.md)** · [Run a local HTTP example](docs/egress.md#prove-what-reaches-the-receiver) · [What it cannot guarantee](docs/egress.md#limits)
+
+**5.10–6.21 GiB/s** for [native streaming deletion](benchmarks/results/redact-32/README.md) across 20 frequent-match workloads with 32-byte reads on one Apple M2 thread. The benchmark reuses an output buffer. HTTP, Python and inference are outside the measurement.
+
+| Input you already have | Baseline | StreamRedact path | Speedup |
 | --- | ---: | ---: | ---: |
-| [Mask a 1 MiB log and emit JSON](benchmarks/json-placement.md) · Python json | 5.98 ms | 2.67 ms | **2.24×** |
-| [Same log and output](benchmarks/json-placement.md) · Python orjson | 0.579 ms | 0.268 ms | **2.16×** |
-| [Check a 1 MiB tool result before dispatch](benchmarks/go-sdk.md#per-request-cost) · Bifrost Go, native | 2.02 ms | 0.155 ms | **13.08×** |
+| [JSON body, late match](benchmarks/json-stream/README.md) | 0.638 ms | 0.295 ms | **2.16×** |
+| [JSON body, frequent escaped newlines](benchmarks/json-stream/README.md) | 2.369 ms | 0.991 ms | **2.39×** |
+| [JSON body, one match per 16 bytes](benchmarks/json-stream/README.md) | 4.465 ms | 4.303 ms | **1.04×** |
+| [Bifrost Go request, allowed](benchmarks/go-sdk.md#per-request-cost) | 2.023 ms | 0.155 ms | **13.08×** |
 
-Apple M2, synthetic inputs. Compare within each row. Both Python paths mask the same late match and produce identical JSON bytes. The Go row measures an allow decision on a supported SDK request. Reading the fields directly reduced Go heap allocations from 6,029,092 to 3,993 bytes per check. This excludes Rust allocations, final serialization and network time. [See the trade-offs and raw samples](benchmarks/json-placement.md).
+Synthetic 1 MiB decoded fields on Apple M2. Compare within a row. The JSON rows use 8 KiB reads and compare path masking with a full serde_json round trip. The Go row checks SDK fields directly instead of serializing a second copy for inspection. Both arms use the same policy. [Methods, trade-offs and Python results](#performance).
 
-- **Already receiving JSON?** [Redact a path in flight](docs/json-stream.md) in Rust or Python 0.3.0. No full object tree or document reserialization. For a 1 MiB late match at 8 KiB reads, the [wire benchmark](benchmarks/json-stream/README.md) measured 0.295 ms versus 0.638 ms with serde_json. With frequent escaped newlines the same comparison took 0.991 ms versus 2.369 ms. For SSE, [decode events first](docs/json-and-media.md).
-- **Need zero provider bytes on denial?** [Hold the entire request until it passes](docs/stream-redaction.md#block-before-async-dispatch). Streaming output cannot be recalled.
+**Need zero provider bytes on denial?** Hold the entire bounded request until it passes. Streaming redaction can release earlier bytes and cannot recall them. Only configured fields are covered.
 
 **[Try it in your browser](https://anencore94.github.io/streamredact/)** · [Download offline (0.3.0)](https://github.com/anencore94/streamredact/releases/download/v0.3.0/stream-lab.html) · [Demo walkthrough](docs/stream-lab.md) · [README for coding agents](README.agent.md) · [Rust API](docs/stream-redaction.md) · MIT
 
@@ -66,7 +77,10 @@ For a chat UI, pass a single response’s decoded text deltas to [`model_strings
 
 ## Performance
 
-In a [415-case comparison](benchmarks/results/redact-32/README.md) on one Apple M2 thread, 20 frequent-match workloads reached 5.10–6.21 GiB/s at 32 bytes per read. These are pooled medians for the native Rust engine on synthetic fields with a reused output vector. Individual runs varied. Python, WebAssembly and network overhead are outside this measurement.
+- **Already have a field?** [Mask before serializing](benchmarks/json-placement.md). On a 1 MiB log with one late match, avoiding an intermediate JSON copy reduced Python json time from 5.98 to 2.67 ms (2.24×) and orjson from 0.579 to 0.268 ms (2.16×). The final encoding still runs.
+- **Already have JSON?** [Edit selected strings in flight](docs/json-stream.md). Unchanged regions keep their original spelling. The [24-case comparison](benchmarks/json-stream/README.md) shows why the gain narrows when replacements dominate.
+- **Already have an SDK object?** [Direct Bifrost inspection](benchmarks/go-sdk.md#per-request-cost) reduced Go heap allocation from 6,029,092 to 3,993 bytes per allowed 1 MiB check. Rust allocations and final provider serialization are excluded. The denial case measured 1.63×.
+- **Streaming raw bytes?** The [415-case comparison](benchmarks/results/redact-32/README.md) includes the 20 frequent-match cases above. They use 256 KiB fields and fixed layouts. Different regexes, writers and CPUs can change the result.
 
 ## Check a coding agent
 
@@ -109,6 +123,7 @@ guardrails:
 
 | Where you can enforce policy | Start here |
 | --- | --- |
+| Final outbound HTTP body | [Gate the serialized request](docs/egress.md#prove-what-reaches-the-receiver) before compression, signing and transport |
 | A repository, CI job or pre-commit hook | `streamredact scan` and the [built-in presets](docs/presets.md) |
 | Pi, Claude Code and Codex CLI | [Block a tool before execution](integration/tool-hooks.md) |
 | Multi-turn agent | [Inspect ordered text fragments and signal combinations](integration/turns.md) · [Measured costs](benchmarks/agent-runtime.md) |
@@ -321,6 +336,7 @@ Rust 1.85 or newer is required for the core. Run `cargo test --locked --release 
 | A contributor changes runtime behavior without its test or guide, or changes a saved measurement. | Automated review flags missing evidence in the diff. Stale benchmark tables fail CI. | [Review rules](scripts/test_review_changes.py) · [Scorecard tests](benchmarks/test_scorecard.py) |
 | A kagent Actor can reach its whole model origin. It sends a clean transcript, a last-chunk secret or a routing override. | Clean Chat Completions reach the configured model. The last-chunk denial adds zero provider bytes. Alternate paths, models and routing hints never select another backend. | [Model guard](integration/test_kagent.py) · [Go client replay](integration/optional/check_kagent.py) |
 | Two clients share a stateful MCP relay. | Each client sees only its own masked result. DELETE closes the correct session. ContextForge blocks prohibited arguments before dispatch. | [SDK sessions](integration/optional/test_mcp_session.py) · [Live ContextForge](integration/optional/test_contextforge_live.py) · [Concurrent calls](bindings/go/mcprelay/session_test.go) |
+| A relay sends a final JSON body after all rewrites. | Reject an escaped ID or invalid tail before connecting. Mask only the chosen field and preserve untouched bytes. | [HTTP example](examples/egress.py) · [Loopback tests](integration/optional/test_egress.py) |
 | A finance agent submits a payment or exports a research note. | Block changed terms, absent clearance and restricted data before dispatch. Mask card receipts and withhold inconsistent results. | [Control matrix](docs/finance.md) · [Loopback tests](integration/optional/test_finance.py) |
 | An experimental MCP interceptor host receives a prohibited tool call followed by a text result. | Only the allowed call reaches the dispatch sink. All three copies in the result are masked. | [Host integration](docs/interceptors.md) · [Tests](integration/optional/test_interceptors.py) |
 | A tool response starts with a protected ID or contains a JSON array. | Scan the replacement for remaining matches, retain its audit rule and deny protected escaped values inside arrays. | [Interceptor tests](integration/optional/test_interceptors.py) · [Field timings](benchmarks/mcp/README.md#when-the-first-token-is-masked) |

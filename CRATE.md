@@ -1,6 +1,10 @@
 # StreamRedact
 
-**Redact before you serialize.** If your application already has the text, filter it directly and encode the output once. For incoming JSON, decode the field first. [Compare the cost of an extra JSON round trip](https://github.com/anencore94/streamredact/blob/main/benchmarks/json-placement.md).
+**Redact sensitive bytes before they leave your stream.**
+
+Inspect the last trusted version of a message in an agent, gateway or log exporter. If you have a decoded field, filter it before encoding. If you have a JSON body, mask selected strings before compression and transport without rebuilding the document.
+
+In a [Rust benchmark](https://github.com/anencore94/streamredact/blob/main/benchmarks/json-stream/README.md) on Apple M2, masking one late match in a 1 MiB decoded field took 0.295 ms versus 0.638 ms for a serde_json round trip with 8 KiB stream reads. With one match every 16 bytes the advantage narrowed to 1.04×. These are synthetic in-memory measurements. [Choose an integration point and test the receiver](https://github.com/anencore94/streamredact/blob/main/docs/egress.md).
 
 Remove sensitive bytes from a stream even when a match spans multiple reads. Compile a policy once and create a redactor per logical field. The matcher retains a bounded suffix between chunks. Streaming deletion and replacement can release earlier bytes. For zero provider bytes on denial, buffer the entire request and scan before sending.
 
