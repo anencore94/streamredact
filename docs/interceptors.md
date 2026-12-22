@@ -478,6 +478,19 @@ probe=$(mktemp -d)
 python -I integration/optional/test_mcp_go.py "$probe/client"
 ```
 
+## Go gRPC client interceptors
+
+The separate module in [`integration/grpc`](../integration/grpc) adds
+fail-closed client unary and send-stream interceptors on top of the local Go
+SDK. Request denial stops before the unary invoker, so it adds zero server
+calls. Stream checks are per message: accepted messages were already delivered,
+cross-message matches are not detected and server streams are not inspected.
+Nil engines, mapping failures and scanner failures return generic statuses
+without logging content. Masking is not provided because arbitrary protobuf
+rewrites are unsafe. See the [gRPC integration guide](grpc.md) for registration,
+explicit message-to-text mapping, protobuf reflection, status codes and bufconn
+test commands.
+
 ## FastMCP 3 server
 
 Use this checkout integration for a standalone FastMCP server that executes
