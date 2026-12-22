@@ -22,6 +22,7 @@ if [ -n "$unformatted" ]; then
     exit 1
 fi
 (cd bindings/go && go test -race -mod=readonly -count=1 -v -timeout 240s ./...)
+(cd integration/collector && go test -race -mod=readonly -count=1 -v ./...)
 for adapter in bifrost kagent; do
     (cd "bindings/go/$adapter" && CGO_ENABLED=0 go test -mod=readonly -count=1 -v -timeout 240s ./...)
 done
