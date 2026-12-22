@@ -141,7 +141,7 @@ func requireHeader(t *testing.T, mutation *extprocpb.HeaderMutation, key, value 
 	}
 	for _, option := range mutation.GetSetHeaders() {
 		if option.GetHeader().GetKey() == key {
-			if got := option.GetHeader().GetValue(); got != value {
+			if got := string(option.GetHeader().GetRawValue()); got != value {
 				t.Fatalf("header %s = %q, want %q", key, got, value)
 			}
 			return

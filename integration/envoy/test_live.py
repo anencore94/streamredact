@@ -52,6 +52,7 @@ class Live(unittest.TestCase):
             try:
                 c.request("POST", "/v1/chat/completions", body, {"Content-Type": "application/json", **headers})
                 response = c.getresponse()
+                self.assertNotEqual(response.getheader("content-length"), "", "invalid empty length")
                 data = response.read()
                 self.assertNotIn(b"DEMO-", data)
                 if response.status == 200:
