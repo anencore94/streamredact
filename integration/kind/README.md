@@ -18,6 +18,13 @@ kubeconfig and deletes that cluster on exit. Use a dedicated Docker daemon for t
 For a longer run set `REQUESTS_PER_PHASE=30000`. Each phase uses twelve concurrent clients
 and alternates allowed and escaped blocked content after 1, 16 or 64 KiB of padding.
 The witness verifies exact accepted call and byte counts plus upstream credentials.
-The four phases check startup, invalid projection, replacement and process restart.
+The five phases check startup, invalid projection, replacement, process restart
+and client plus provider token rotation via a Secret and Pod recreation.
+A peer Pod must be able to open the NGINX port and must fail to open both
+loopback backends via the Pod IP. This checks listener placement only.
+The test does not install NetworkPolicy or isolate other containers in the Pod.
+Client wall-time percentiles include JSON construction, local HTTP and response
+consumption. Linux VmHWM is the high-water RSS of the current gateway process
+since startup. VmRSS is a snapshot after the phase.
 This measures a single Pod with simulated provider responses, excluding external networking,
 TLS, multi-replica convergence and real model latency.
