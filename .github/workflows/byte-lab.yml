@@ -41,7 +41,7 @@ jobs:
         run: |
           rustup target add wasm32-unknown-unknown
           npm ci --prefix examples/stream-lab --ignore-scripts --no-audit
-          python -m pip install --only-binary=:all: streamredact==0.3.0
+          python -m pip install --only-binary=:all: streamredact==0.4.0
       - name: Compare browser results with Rust and Python and check accessibility
         env:
           CARGO_HOME: ${{ runner.temp }}/lab cargo

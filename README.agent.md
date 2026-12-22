@@ -2,7 +2,7 @@
 
 Use this guide when adding StreamRedact to an application. For a walkthrough see the [human README](README.md). For changes to this repository follow [AGENTS.md](AGENTS.md).
 
-Use the [0.4.0 release wheel](README.md#quickstart) for new features. The PyPI examples below target 0.3.0. For 0.4.0 gateway deployments use [the operations guide](integration/gateways.md#live-policy-updates-and-metrics). Keep OTLP and Substrate in separate environments. Use [the tagged examples](README.md#feature-acceptance) for Envoy, NGINX, gRPC, Collector or Fluent Bit. Before selecting `pii-global` or `finance`, run positive and near-miss fixtures from [the preset guide](docs/presets.md).
+For 0.4.0 gateway deployments use [the operations guide](integration/gateways.md#live-policy-updates-and-metrics). Keep OTLP and Substrate in separate environments. Use [the tagged examples](README.md#feature-acceptance) for Envoy, NGINX, gRPC, Collector or Fluent Bit. Before selecting `pii-global` or `finance`, run positive and near-miss fixtures from [the preset guide](docs/presets.md).
 
 First locate the [last trusted write](docs/egress.md). Check a typed request after
 all edits or inspect the final uncompressed body before signing and sending.
@@ -64,7 +64,7 @@ For [JSON, OCR and speech transcripts](docs/json-and-media.md), decode first, fi
 Use a fresh CPython 3.10+ virtual environment and synthetic data. Run the following snippets without network access after installation.
 
 ```sh
-python -m pip install 'streamredact==0.3.0'
+python -m pip install 'streamredact==0.4.0'
 ```
 
 ```python

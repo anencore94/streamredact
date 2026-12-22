@@ -47,7 +47,7 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: ${{ matrix.python }}
-      - run: 'python -m pip install --only-binary=:all: streamredact==0.3.0'
+      - run: 'python -m pip install --only-binary=:all: streamredact==0.4.0'
       - run: python -I integration/optional/test_quickstarts.py -v
       - run: python -I integration/optional/test_jsonl_logs.py -v
       - run: python -I integration/optional/test_frames.py -v
@@ -70,5 +70,5 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
-      - run: python -m pip install streamredact==0.3.0 -r examples/media/requirements.txt
+      - run: python -m pip install streamredact==0.4.0 -r examples/media/requirements.txt
       - run: sh scripts/check-media.sh python

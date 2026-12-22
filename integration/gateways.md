@@ -56,9 +56,9 @@ When the application concatenates adjacent tool results, set `dlp_join_tool_resu
 
 `StreamRedactGuardrail` implements LiteLLM's unified `apply_guardrail` interface. LiteLLM extracts the text and tool calls from Chat Completions, Anthropic Messages (`/v1/messages`) and Responses requests and replies, including streamed replies, and the guardrail checks them with the same named rules. Use it when clients reach LiteLLM through more than one API. Keep `StreamRedact` when a Chat agent transcript must be rejected for unsupported fields or checked across turns.
 
-**Tool histories on 0.3.0.** The unified hook can miss JSON-escaped matches and calls without accompanying text. Exclude untrusted tool histories until you verify the checkout fix with [the proxy suite](test_litellm_unified.py) against your LiteLLM version.
+**Tool histories on 0.3.0.** The unified hook can miss JSON-escaped matches and calls without accompanying text. Exclude untrusted tool histories until you verify the 0.4.0 fix with [the proxy suite](test_litellm_unified.py) against your LiteLLM version.
 
-**Checkout behavior with LiteLLM 1.113.0.** Leave `scan_tool_calls_as_text` enabled (default) and use `pre_call` to stop dispatch. The hook checks function names, serialized arguments when available and decoded object fields, including nested keys. It also inspects Responses function calls in the original input. It rejects malformed JSON, duplicate keys in serialized arguments and non-object arguments. Already parsed objects have lost duplicate keys and original escape spellings. A tool match blocks even in mask mode. Test custom tool formats before rollout.
+**0.4.0 behavior with LiteLLM 1.113.0.** Leave `scan_tool_calls_as_text` enabled (default) and use `pre_call` to stop dispatch. The hook checks function names, serialized arguments when available and decoded object fields, including nested keys. It also inspects Responses function calls in the original input. It rejects malformed JSON, duplicate keys in serialized arguments and non-object arguments. Already parsed objects have lost duplicate keys and original escape spellings. A tool match blocks even in mask mode. Test custom tool formats before rollout.
 
 For plain tool output or text parts in request history, the hook can replace protected text with a rule marker. When a text field contains JSON, the hook also checks decoded keys and values in JSON objects, arrays and quoted strings. Decoded matches and duplicate keys block even in mask mode. With result joining enabled, it also checks JSON reconstructed across adjacent results. Invalid JSON syntax stays on the plain text path so compiler output and source snippets still work. The hook does not recursively parse JSON embedded inside decoded strings. The [live proxy suite](test_litellm_unified.py) checks all three routes with streaming on and off.
 
@@ -280,7 +280,7 @@ Use a dedicated gateway environment. The `substrate` extra installs
 `xds-protos` (observed with 1.86.1), which installs a conflicting copy of
 `opentelemetry/proto/common/v1/common_pb2.py`. This can prevent OTLP startup.
 Keep the Substrate adapter and standalone exporter in separate environments.
-Install the checkout with `uv pip install 'bindings/python[gateway,telemetry]'`.
+Install with `uv pip install 'streamredact[gateway,telemetry]==0.4.0'`.
 Set the two gateway tokens as above and run the standalone process with a trusted local file.
 
 ```sh

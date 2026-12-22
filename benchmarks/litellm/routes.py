@@ -299,8 +299,8 @@ def check_install(published):
     package = distribution("streamredact")
     origin = package.read_text("direct_url.json")
     if published:
-        if origin or package.version != "0.3.0":
-            raise ValueError("expected the indexed StreamRedact 0.3.0 wheel")
+        if origin or package.version != "0.4.0":
+            raise ValueError("expected the indexed StreamRedact 0.4.0 wheel")
     elif not origin or json.loads(origin).get("url", "").rstrip("/") != (ROOT / "bindings/python").as_uri():
         raise ValueError("expected a local install from this checkout's bindings/python")
 
