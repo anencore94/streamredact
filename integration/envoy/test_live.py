@@ -80,7 +80,17 @@ class Live(unittest.TestCase):
                 self.assertEqual(send(b'{}x'), 400)
                 self.assertEqual(send(public, **{"Content-Type": "application/octet-stream"}), 415)
                 self.assertEqual(send(public, **{"Content-Encoding": "gzip"}), 415)
-                self.assertEqual(send(b'"' + b'x' * (4 << 20) + b'"'), 413)
+                # The processor can reject the declared length before upload.
+                # Read that decision before racing the connection close.
+                c = http.client.HTTPConnection("127.0.0.1", 10000, timeout=8)
+                try:
+                    c.putrequest("POST", "/v1/chat/completions")
+                    c.putheader("Content-Type", "application/json")
+                    c.putheader("Content-Length", str((4 << 20) + 2))
+                    c.endheaders()
+                    self.assertEqual(c.getresponse().status, 413)
+                finally:
+                    c.close()
             finally:
                 guard.terminate()
         self.assertIn(send(public), (403, 500, 503))
