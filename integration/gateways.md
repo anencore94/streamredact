@@ -291,6 +291,7 @@ streamredact-gateway --gateway litellm --base-url http://127.0.0.1:4000 \
 
 Both flags are optional. Replace the entire JSON file by atomic rename. An invalid initial file stops startup.
 A missing or invalid replacement leaves the previous guard active, even during extended failures.
+Unchanged invalid files are retried at most once every 30 seconds. A new file version is checked on the next poll.
 Watch the reload counter and alert on repeated rejections. Each worker polls independently.
 A request takes its snapshot after upload and uses it through response inspection.
 Use a restart for approval bundles, token changes or changes confined to referenced files.

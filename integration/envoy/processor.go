@@ -173,6 +173,9 @@ func (p *Processor) onRequestHeaders(st *streamState, msg *extprocpb.HttpHeaders
 	if values := headers[":method"]; len(values) > 0 {
 		st.reqMethod = strings.ToUpper(values[0])
 	}
+	if len(headers["range"]) != 0 || len(headers["if-range"]) != 0 || len(headers["trailer"]) != 0 {
+		return immediateResponse(400, "range and trailers are unsupported"), true, nil
+	}
 	if !identityEncoding(headers) {
 		return immediateResponse(415, "unsupported content encoding"), true, nil
 	}
@@ -285,6 +288,9 @@ func (p *Processor) onResponseHeaders(st *streamState, msg *extprocpb.HttpHeader
 	if err != nil {
 		return p.blockResponseHeaders(st), false, nil
 	}
+	if statusCode == 206 || len(headers["content-range"]) != 0 || len(headers["trailer"]) != 0 {
+		return p.blockResponseHeaders(st), false, nil
+	}
 	if isNoBodyStatus(statusCode) || st.reqMethod == "HEAD" || msg.GetEndOfStream() {
 		st.respNoBody = true
 		return responseHeadersContinue(nil), false, nil
@@ -319,7 +325,7 @@ func (p *Processor) onResponseHeaders(st *streamState, msg *extprocpb.HttpHeader
 func (p *Processor) blockResponseHeaders(st *streamState) *extprocpb.ProcessingResponse {
 	st.respBlocked = true
 	return responseHeadersContinue(&extprocpb.HeaderMutation{
-		RemoveHeaders: []string{"content-encoding", "content-length", "transfer-encoding"},
+		RemoveHeaders: []string{"content-encoding", "content-length", "transfer-encoding", "content-range", "accept-ranges", "etag", "content-md5", "digest", "content-digest", "repr-digest"},
 		SetHeaders: []*corev3.HeaderValueOption{
 			setHeader(":status", "502"),
 			setHeader("content-type", "text/plain; charset=utf-8"),
@@ -447,7 +453,7 @@ func (p *Processor) blockResponseBody(st *streamState) *extprocpb.ProcessingResp
 			ResponseBody: &extprocpb.BodyResponse{
 				Response: &extprocpb.CommonResponse{
 					HeaderMutation: &extprocpb.HeaderMutation{
-						RemoveHeaders: []string{"content-encoding", "transfer-encoding", "etag", "content-md5", "digest", "content-digest", "repr-digest"},
+						RemoveHeaders: []string{"content-encoding", "transfer-encoding", "content-range", "accept-ranges", "etag", "content-md5", "digest", "content-digest", "repr-digest"},
 						SetHeaders: []*corev3.HeaderValueOption{
 							setHeader("content-type", contentType),
 							setHeader("content-length", strconv.Itoa(len(body))),
@@ -514,7 +520,7 @@ func responseBodyMutation(body []byte) *extprocpb.ProcessingResponse {
 			ResponseBody: &extprocpb.BodyResponse{
 				Response: &extprocpb.CommonResponse{
 					HeaderMutation: &extprocpb.HeaderMutation{
-						RemoveHeaders: []string{"transfer-encoding", "etag", "content-md5", "digest", "content-digest", "repr-digest"},
+						RemoveHeaders: []string{"transfer-encoding", "content-range", "accept-ranges", "etag", "content-md5", "digest", "content-digest", "repr-digest"},
 						SetHeaders: []*corev3.HeaderValueOption{
 							setHeader("content-length", strconv.Itoa(len(body))),
 						},

@@ -33,7 +33,7 @@ def read_policy(path, *, digest=None):
         data = _load_json(raw.decode("utf-8"))
     except UnicodeDecodeError:
         raise PolicyFileError("Save the policy file as UTF-8.") from None
-    except ValueError:
+    except (ValueError, RecursionError):
         raise PolicyFileError("Use valid JSON without duplicate keys or non-finite numbers.") from None
     if not isinstance(data, dict):
         raise PolicyFileError("Use a JSON object at the top level of the policy.")
@@ -139,6 +139,13 @@ def _compile_rules(params, *, sources=None):
     # The synthetic demo rules only apply when no rule source is configured.
     patterns = (() if presets else DEFAULT_PATTERNS) if patterns is None else patterns
     proximity = (() if presets else DEFAULT_PROXIMITY) if proximity is None else proximity
+    if not isinstance(patterns, (list, tuple)) or any(not isinstance(p, str) for p in patterns):
+        raise ValueError("expected a sequence of regex strings")
+    if not isinstance(proximity, (list, tuple)) or any(
+        not isinstance(row, (list, tuple)) or len(row) != 3 or not all(isinstance(x, str) for x in row[:2])
+        or type(row[2]) is not int or not 0 <= row[2] <= 1024 for row in proximity
+    ):
+        raise ValueError("expected keyword pairs with non-negative byte gaps")
     indices = params.get("dlp_luhn", [])
     if not isinstance(indices, list) or any(type(i) is not int or not 0 <= i < len(patterns) for i in indices):
         raise ValueError("expected zero-based regex indices for dlp_luhn")
@@ -161,7 +168,9 @@ def expand_presets(presets, patterns, luhn=()):
     luhn = list(luhn)
     names = [f"pattern/{i}" for i in range(len(patterns))]
     known = set(preset_names())
-    checked_presets = set()
+    if any(type(i) is not int or not 0 <= i < len(patterns) for i in luhn):
+        raise ValueError("expected zero-based regex indices for dlp_luhn")
+    checked_presets = {patterns[i] for i in luhn}
     for preset in presets:
         if preset not in known:
             raise ValueError(f"unknown preset {preset!r}; choose from {sorted(known)}")

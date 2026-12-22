@@ -66,6 +66,21 @@ class Operations(unittest.IsolatedAsyncioTestCase):
             main()
         self.assertIn("cannot be hot reloaded", err.getvalue())
 
+    async def test_repeated_bad_version_is_throttled_but_rename_is_immediate(self):
+        from streamredact_adapter.rules import load_agent_policy
+        file = PolicyFile(self.path, "demo", "chat")
+        original = file.current
+        self.publish("a*")
+        with patch("streamredact_adapter.operations.load_agent_policy", wraps=load_agent_policy) as loader:
+            await file.refresh()
+            await file.refresh()
+            self.assertEqual(loader.call_count, 1)
+            self.assertIs(file.current, original)
+            self.publish("private-new")
+            await file.refresh()
+            self.assertEqual(loader.call_count, 2)
+            self.assertIsNot(file.current, original)
+
     async def test_bad_updates_preserve_last_good_and_recover(self):
         file = PolicyFile(self.path, "demo", "chat")
         original = file.current

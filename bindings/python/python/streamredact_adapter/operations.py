@@ -3,6 +3,7 @@ import asyncio
 import logging
 from pathlib import Path
 import stat
+from time import monotonic
 from urllib.parse import urlsplit
 
 from .model import _ModelPolicy
@@ -19,6 +20,7 @@ class PolicyFile:
         self.model = model
         self.protocol = protocol
         self.failed = False
+        self.rejected = None
         self.version, self.current = self._load(None)
 
     def _version(self):
@@ -31,7 +33,14 @@ class PolicyFile:
         version = self._version()
         if version == previous:
             return None
-        candidate = _ModelPolicy(load_agent_policy(self.path), self.model, self.protocol)
+        if self.rejected and self.rejected[0] == version and monotonic() < self.rejected[1]:
+            raise ValueError("Unchanged invalid policy")
+        try:
+            candidate = _ModelPolicy(load_agent_policy(self.path), self.model, self.protocol)
+        except ValueError:
+            # Retry transient reference-file failures, but avoid hot-looping on bad regexes.
+            self.rejected = (version, monotonic() + 30)
+            raise
         if self._version() != version:
             raise ValueError("Policy changed during compilation")
         return version, candidate
@@ -49,6 +58,7 @@ class PolicyFile:
                 return
             if change is not None:
                 self.version, self.current = change
+            self.rejected = None
             self.failed = False
             outcome = "applied" if change is not None else "restored"
             _LOG.info("Gateway policy %s", outcome)

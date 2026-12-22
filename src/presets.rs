@@ -189,7 +189,23 @@ impl Expanded {
 /// Rule order decides ties at the same start offset, so operator rules win.
 /// Unknown or repeated preset names are rejected.
 pub fn expand(presets: &[&str], patterns: &[&str]) -> Result<Expanded, PolicyError> {
-    let mut out = Expanded::default();
+    expand_with_luhn(presets, patterns, &[])
+}
+
+/// Expand presets after operator patterns with explicit Luhn indices.
+/// An equivalent checked operator rule takes precedence over a preset copy.
+pub fn expand_with_luhn(
+    presets: &[&str],
+    patterns: &[&str],
+    luhn: &[usize],
+) -> Result<Expanded, PolicyError> {
+    if luhn.iter().any(|&index| index >= patterns.len()) {
+        return Err(PolicyError("invalid operator checksum index"));
+    }
+    let mut out = Expanded {
+        luhn: luhn.to_vec(),
+        ..Default::default()
+    };
     for (index, pattern) in patterns.iter().enumerate() {
         out.sources.push((*pattern).to_owned());
         out.names.push(format!("pattern/{index}"));

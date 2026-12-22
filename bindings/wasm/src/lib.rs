@@ -35,13 +35,9 @@ impl Rules {
         let names: Vec<_> = config.dlp_presets.iter().map(String::as_str).collect();
         let own: Vec<_> = config.dlp_patterns.iter().map(String::as_str).collect();
         // Operator patterns keep their indices, so dlp_luhn still refers to them.
-        let expanded = streamredact::presets::expand(&names, &own).ok()?;
+        let expanded =
+            streamredact::presets::expand_with_luhn(&names, &own, &config.dlp_luhn).ok()?;
         let patterns = expanded.patterns();
-        let mut luhn = config.dlp_luhn.clone();
-        if luhn.iter().any(|&i| i >= own.len()) {
-            return None;
-        }
-        luhn.extend_from_slice(&expanded.luhn);
         let pairs: Vec<_> = config
             .dlp_proximity
             .iter()
@@ -59,7 +55,7 @@ impl Rules {
         {
             return None;
         }
-        let patterns = Arc::new(Policy::compile_with_luhn(&patterns, &pairs, &luhn).ok()?);
+        let patterns = Arc::new(Policy::compile_with_luhn(&patterns, &pairs, &expanded.luhn).ok()?);
         let exact = if sources.is_empty() {
             None
         } else {

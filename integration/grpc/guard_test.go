@@ -492,3 +492,17 @@ func TestUnknownFieldsFailClosed(t *testing.T) {
 		t.Fatal("accepted unknown fields")
 	}
 }
+
+func TestRepeatedMessageDepth(t *testing.T) {
+	v := structpb.NewStringValue("DEMO-123456")
+	for range 32 {
+		v = structpb.NewListValue(&structpb.ListValue{Values: []*structpb.Value{v}})
+	}
+	fields, err := protoFields(v)
+	if err != nil || len(fields) != 1 || fields[0].Text != "DEMO-123456" {
+		t.Fatal("depth 64 rejected", err)
+	}
+	if _, err := protoFields(&structpb.ListValue{Values: []*structpb.Value{v}}); err == nil {
+		t.Fatal("depth 65 accepted")
+	}
+}
