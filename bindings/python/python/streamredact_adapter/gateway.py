@@ -136,7 +136,8 @@ def create_gateway(policy, *, gateway, base_url, model, token, client_token,
                    max_body_bytes=4 * 1024 * 1024, max_in_flight=8, upload_timeout=30.0,
                    max_streams=None, stream_timeout=120.0, protocol="chat", rewrite=None, allow_if=None, native_hook=None, hook_timeout=5.0,
                    inspect_output=False, max_response_bytes=4 * 1024 * 1024, response_timeout=120.0,
-                   quality_patterns=(), fallback_base_url=None, fallback_token=None, cooldown_seconds=30.0):
+                   quality_patterns=(), fallback_base_url=None, fallback_token=None, cooldown_seconds=30.0,
+                   reload_seconds=None, meter=None):
     """Build an ASGI service for one protocol and model with fixed upstream credentials.
 
     Python rewrite(dict) precedes native_hook.rewrite(protocol, bytes).
@@ -147,6 +148,7 @@ def create_gateway(policy, *, gateway, base_url, model, token, client_token,
     quality pattern can authorize a second attempt at a configured origin.
     """
     import httpx
+    from .operations import GatewayMetrics, PolicyFile
 
     from streamredact_native import Scanner
 
@@ -168,7 +170,16 @@ def create_gateway(policy, *, gateway, base_url, model, token, client_token,
     if native_hook is not None and not all(callable(getattr(native_hook, name, None))
                                            for name in ("rewrite", "allow")):
         raise TypeError("native_hook must provide rewrite and allow methods")
-    guard = _ModelPolicy(policy, model, protocol)
+    watch = None
+    if reload_seconds is not None:
+        if type(reload_seconds) not in (float, int) or not math.isfinite(reload_seconds) or reload_seconds < 0.1:
+            raise ValueError("reload_seconds must be finite and at least 0.1")
+        try:
+            watch = PolicyFile(policy, model, protocol)
+        except (OSError, TypeError, ValueError):
+            raise ValueError("Expected a valid policy file for reload") from None
+    guard = None if watch else _ModelPolicy(policy, model, protocol)
+    metrics = GatewayMetrics(meter, protocol) if meter is not None else None
     path = _PATHS[protocol]
     anthropic = protocol == "anthropic"
     url = _endpoint(base_url) + ("/anthropic" if anthropic and gateway == "bifrost" else "") + path
@@ -208,7 +219,7 @@ def create_gateway(policy, *, gateway, base_url, model, token, client_token,
             extensions={"timeout": httpx.Timeout(120, connect=5, pool=5).as_dict()},
         )
 
-    async def attempt(request, send, streaming):
+    async def attempt(request, send, streaming, snapshot):
         audit = _audit_context.get()
         if audit is not None:
             await audit["record"]("dispatch", "forward")
@@ -228,7 +239,7 @@ def create_gateway(policy, *, gateway, base_url, model, token, client_token,
                     or streaming != (media == "text/event-stream")):
                 raise _Rejected("Unsupported gateway response", 502)
             if inspect_output:
-                return await inspect_completion(response, policy=policy, model=model, streaming=streaming,
+                return await inspect_completion(response, policy=snapshot.policy, model=model, streaming=streaming,
                                                 limit=max_response_bytes, quality=quality)
             await start(send, media)
             async for chunk in response.aiter_raw():
@@ -250,9 +261,21 @@ def create_gateway(policy, *, gateway, base_url, model, token, client_token,
     streams = BoundedSemaphore(max_streams)
 
     async def forward(body, send):
-        body, streaming = await _verified(body, guard, max_body_bytes, rewrite, allow_if, native_hook, hook_timeout)
+        # Pin the same snapshot across awaits, inspected replies and quality retries.
+        snapshot = watch.current if watch else guard
+        started_at = monotonic() if metrics else None
+        outcome = "error"
+        try:
+            body, streaming = await _verified(body, snapshot, max_body_bytes, rewrite, allow_if, native_hook, hook_timeout)
+            outcome = "allow"
+        except _Rejected:
+            outcome = "deny"
+            raise
+        finally:
+            if metrics:
+                metrics.decision(outcome, monotonic() - started_at)
         if not streaming:
-            return await dispatch(body, send, streaming)
+            return await dispatch(body, send, streaming, snapshot)
         if not streams.acquire(blocking=False):
             raise _Rejected("Stream capacity reached", 429)
         try:
@@ -265,7 +288,7 @@ def create_gateway(policy, *, gateway, base_url, model, token, client_token,
                 await send(event)
 
             try:
-                return await asyncio.wait_for(dispatch(body, tracked, streaming), stream_timeout)
+                return await asyncio.wait_for(dispatch(body, tracked, streaming, snapshot), stream_timeout)
             except asyncio.TimeoutError:
                 if started:
                     # The HTTP status is committed. Abort instead of sending a second response.
@@ -274,7 +297,7 @@ def create_gateway(policy, *, gateway, base_url, model, token, client_token,
         finally:
             streams.release()
 
-    async def dispatch(body, send, streaming):
+    async def dispatch(body, send, streaming, snapshot):
         attempted = False
         for target, credential in targets:
             if target in cooling and cooling[target] > monotonic():
@@ -282,9 +305,9 @@ def create_gateway(policy, *, gateway, base_url, model, token, client_token,
             attempted = True
             request = request_for(target, credential, body)
             if not inspect_output:
-                return await attempt(request, send, streaming)
+                return await attempt(request, send, streaming, snapshot)
             try:
-                result = await asyncio.wait_for(attempt(request, send, streaming), response_timeout)
+                result = await asyncio.wait_for(attempt(request, send, streaming, snapshot), response_timeout)
             except (asyncio.TimeoutError, httpx.TimeoutException):
                 raise _Rejected("Gateway timeout", 504) from None
             except httpx.HTTPError:
@@ -316,9 +339,15 @@ def create_gateway(policy, *, gateway, base_url, model, token, client_token,
     async def app(scope, receive, send):
         if scope["type"] == "lifespan":
             await receive()
-            await send({"type": "lifespan.startup.complete"})
-            await receive()
-            await transport.aclose()
+            watcher = asyncio.create_task(watch.watch(reload_seconds, metrics)) if watch else None
+            try:
+                await send({"type": "lifespan.startup.complete"})
+                await receive()
+            finally:
+                if watcher:
+                    watcher.cancel()
+                    await asyncio.gather(watcher, return_exceptions=True)
+                await transport.aclose()
             return await send({"type": "lifespan.shutdown.complete"})
         if scope["type"] == "websocket":
             return await send({"type": "websocket.close", "code": 1008})
@@ -374,38 +403,53 @@ def main():
     parser.add_argument("--quality-pattern", dest="quality_patterns", action="append", default=[])
     parser.add_argument("--fallback-base-url", help="Approved second gateway origin for quality misses")
     parser.add_argument("--cooldown-seconds", type=float, default=30.0)
+    parser.add_argument("--reload-seconds", type=float, help="Poll an unsigned policy file (minimum 0.1 s)")
+    parser.add_argument("--otlp-metrics-endpoint", help="OTLP/HTTP metrics URL including /v1/metrics")
     args = vars(parser.parse_args())
+    endpoint = args.pop("otlp_metrics_endpoint")
+    from contextlib import ExitStack
     if args["fallback_base_url"] is not None:
         args["fallback_token"] = os.getenv("STREAMREDACT_FALLBACK_TOKEN")
-    try:
-        import uvicorn
-
-        host, port = args.pop("host"), args.pop("port")
-        from .approval import load_approved, audit_app
-        path = args.pop("policy")
-        approval = args.pop("approval")
-        keys = args.pop("reviewer_keys")
-        audit_file = args.pop("audit_file")
-        if approval is None and (keys is not None or audit_file is not None):
-            parser.error("--reviewer-keys and --audit-file require --approval")
-        if approval is not None:
-            if keys is None:
-                parser.error("--approval requires --reviewer-keys")
-            policy, spec = load_approved(path, approval, args["protocol"], keys)
-        else:
-            policy = load_agent_policy(path)
-        app = create_gateway(policy, token=os.getenv("STREAMREDACT_UPSTREAM_TOKEN"),
-                             client_token=os.getenv("STREAMREDACT_CLIENT_TOKEN"), **args)
-    except ImportError:
-        parser.error("install streamredact with the gateway extra")
-    except ValueError as exc:
-        parser.error(str(exc))
-    if approval is not None:
+    with ExitStack() as resources:
         try:
-            app = audit_app(app, spec, args["protocol"], audit_file=audit_file, signed=keys is not None)
-        except (OSError, ValueError):
-            parser.error("failed to open approval audit file")
-    uvicorn.run(app, host=host, port=port, access_log=False, proxy_headers=False)
+            import uvicorn
+
+            host, port = args.pop("host"), args.pop("port")
+            from .approval import load_approved, audit_app
+            path = args.pop("policy")
+            approval = args.pop("approval")
+            keys = args.pop("reviewer_keys")
+            audit_file = args.pop("audit_file")
+            if approval is None and (keys is not None or audit_file is not None):
+                parser.error("--reviewer-keys and --audit-file require --approval")
+            if approval is not None:
+                if args["reload_seconds"] is not None:
+                    parser.error("signed approvals cannot be hot reloaded")
+                if keys is None:
+                    parser.error("--approval requires --reviewer-keys")
+                policy, spec = load_approved(path, approval, args["protocol"], keys)
+            else:
+                policy = path if args["reload_seconds"] is not None else load_agent_policy(path)
+            if endpoint is not None:
+                from .operations import otlp_provider
+                try:
+                    provider = otlp_provider(endpoint)
+                except ImportError:
+                    parser.error("install streamredact with the telemetry extra")
+                resources.callback(provider.shutdown)
+                args["meter"] = provider.get_meter("streamredact.gateway")
+            app = create_gateway(policy, token=os.getenv("STREAMREDACT_UPSTREAM_TOKEN"),
+                                 client_token=os.getenv("STREAMREDACT_CLIENT_TOKEN"), **args)
+        except ImportError:
+            parser.error("install streamredact with the gateway extra")
+        except ValueError as exc:
+            parser.error(str(exc))
+        if approval is not None:
+            try:
+                app = audit_app(app, spec, args["protocol"], audit_file=audit_file, signed=keys is not None)
+            except (OSError, ValueError):
+                parser.error("failed to open approval audit file")
+        uvicorn.run(app, host=host, port=port, access_log=False, proxy_headers=False)
 
 
 if __name__ == "__main__":

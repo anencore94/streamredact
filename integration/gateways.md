@@ -26,7 +26,7 @@ The supplied [gateway-policy.json](gateway-policy.json) is a synthetic test poli
 
 Add `"dlp_presets": ["secrets", "pii-kr"]` to include the [built-in rules](../docs/presets.md) after your own patterns. The [precision guide](../docs/precision.md) includes a complete JSON example for selected Luhn checks, renamed source and signal groups. The same file is accepted by the standalone gateway and LiteLLM hook.
 
-The policy is always in agent mode. For Chat only, [cross-turn checks](turns.md) can combine user and tool messages in the submitted transcript with `dlp_cross_turn: true`. Omitted families are disabled. You can add `"dlp_code_files": ["/srv/policy/protected.py"]` and `"dlp_code_width": 64` to index distinctive source windows locally. The index accepts at most 1 MiB of reference input and widths of 32–1024 non-whitespace bytes. Empty policies, unknown or duplicate keys, unsupported rules and unreadable files stop initialization. Restart all instances to change policy. Do not distribute protected source files to the agent.
+The policy is always in agent mode. For Chat only, [cross-turn checks](turns.md) can combine user and tool messages in the submitted transcript with `dlp_cross_turn: true`. Omitted families are disabled. You can add `"dlp_code_files": ["/srv/policy/protected.py"]` and `"dlp_code_width": 64` to index distinctive source windows locally. The index accepts at most 1 MiB of reference input and widths of 32–1024 non-whitespace bytes. Empty policies, unknown or duplicate keys, unsupported rules and unreadable files stop initialization. Restart instances to change policy unless you enable [live updates](#live-policy-updates-and-metrics). Do not distribute protected source files to the agent.
 
 ## LiteLLM in process
 
@@ -273,3 +273,34 @@ python -I integration/test_gateway_transport.py -v
 ```
 
 [LiteLLM CLI tests](test_gateway.py) and [native protocol routes](test_gateway_litellm_protocols.py) check JSON, SSE, zero upstream entries on denial and a second check after a rewrite. [Bifrost test](optional/bifrost_runtime.py) uses a temporary model-scoped virtual key and counts mock connections and bytes for late matches and escaped tool arguments. [Transport tests](test_gateway_transport.py) exercise timeout recovery, disconnects, redirects and header isolation. See the [benchmark scorecard](../benchmarks/SCORECARD.md) for the additional HTTP cost.
+
+## Live policy updates and metrics
+
+Install the checkout with `uv pip install 'bindings/python[gateway,telemetry]'`.
+Set the two gateway tokens as above and run the standalone process with a trusted local file.
+
+```sh
+streamredact-gateway --gateway litellm --base-url http://127.0.0.1:4000 \
+  --model demo --policy ./policy.json --reload-seconds 2 \
+  --otlp-metrics-endpoint http://127.0.0.1:4318/v1/metrics
+```
+
+Both flags are optional. Replace the entire JSON file by atomic rename. An invalid initial file stops startup.
+A missing or invalid replacement leaves the previous guard active, even during extended failures.
+Watch the reload counter and alert on repeated rejections. Each worker polls independently.
+A request takes its snapshot after upload and uses it through response inspection.
+Use a restart for approval bundles, token changes or changes confined to referenced files.
+Hot reload requires a trusted writer and cannot be combined with `--approval`.
+
+The CLI exports OTLP/HTTP metrics every ten seconds to loopback HTTP or HTTPS.
+Embedded ASGI callers can supply `meter=` and a file path with `reload_seconds=` to
+`create_gateway` and must run ASGI lifespan. The caller owns that meter.
+The only instrument attributes are protocol and outcome.
+
+| Instrument | Meaning |
+| --- | --- |
+| streamredact.gateway.decisions | Request inspection outcomes (allow, deny, error). An allow does not imply successful delivery. |
+| streamredact.gateway.inspection.duration | Request inspection seconds excluding upload, authentication, upstream and response processing. |
+| streamredact.gateway.policy.reloads | Applied updates, rejected polls or restoration of the original file after an error. |
+
+Run `python -I integration/optional/test_operations.py -v` with the extras installed.

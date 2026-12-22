@@ -24,6 +24,7 @@ streamredact-gateway = "streamredact_adapter.gateway:main"
 contextforge = ["cpex==0.1.4"]
 fastmcp = ["fastmcp==3.4.16", "mcp==1.30.0"]
 signed-approval = ["cryptography>=41"]
+telemetry = ["opentelemetry-sdk>=1.30,<2", "opentelemetry-exporter-otlp-proto-http>=1.30,<2"]
 gateway = ["httpx>=0.28,<1", "uvicorn>=0.30,<1", "orjson>=3.10,<4"]
 litellm = ["litellm[proxy]>=1.109.1,<2"]
 substrate = ["grpcio>=1.74,<2", "xds-protos>=1.74,<2"]
