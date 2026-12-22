@@ -1,0 +1,45 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: probe
+spec:
+  automountServiceAccountToken: false
+  terminationGracePeriodSeconds: 5
+  containers:
+    - name: nginx
+      image: nginx:1.28.0-alpine
+      volumeMounts:
+        - {name: fixture, mountPath: /etc/nginx/nginx.conf, subPath: nginx.conf, readOnly: true}
+      readinessProbe:
+        tcpSocket: {port: 8080}
+        periodSeconds: 2
+    - name: gateway
+      image: streamredact-test:local
+      imagePullPolicy: Never
+      command: [streamredact-gateway]
+      args: [--gateway, litellm, --model, demo, --policy, /rules/policy.json,
+             --base-url, 'http://127.0.0.1:9080', --reload-seconds, '0.25', --max-in-flight, '32']
+      env:
+        - {name: STREAMREDACT_CLIENT_TOKEN, value: test-client}
+        - {name: STREAMREDACT_UPSTREAM_TOKEN, value: test-upstream}
+      resources:
+        limits: {cpu: '1', memory: 256Mi}
+      volumeMounts:
+        - {name: rules, mountPath: /rules, readOnly: true}
+      readinessProbe:
+        exec:
+          command: [python, -c, "import socket; socket.create_connection(('127.0.0.1',8787),1).close()"]
+        periodSeconds: 3
+        timeoutSeconds: 2
+    - name: witness
+      image: streamredact-test:local
+      imagePullPolicy: Never
+      command: [python, /test/probe.py, server]
+      volumeMounts:
+        - {name: fixture, mountPath: /test, readOnly: true}
+        - {name: rules, mountPath: /rules, readOnly: true}
+  volumes:
+    - name: rules
+      configMap: {name: rules}
+    - name: fixture
+      configMap: {name: fixture}
