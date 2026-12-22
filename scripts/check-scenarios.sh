@@ -26,6 +26,8 @@ STREAMREDACT_TEST_NATIVE_HOOK=1 "$root/scripts/check-installed-scenarios.sh" "$p
 "$python" -I "$root/integration/optional/test_egress.py" -v
 "$python" -I "$root/integration/optional/test_interceptors.py" -v
 "$python" -I "$root/integration/optional/test_finance.py" -v
+"$python" -I "$root/benchmarks/policy_cost.py" --samples 5 > "$stage/cost.csv"
+test "$(wc -l < "$stage/cost.csv")" -eq 31
 "$python" -I "$root/integration/optional/test_dense_masking.py" -v
 "$python" -E -s "$root/integration/optional/test_native_hook.py" -v
 "$python" -I "$root/integration/optional/test_substrate.py" -v
