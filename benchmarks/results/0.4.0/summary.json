@@ -1,0 +1,17 @@
+{
+  "core": {
+    "seconds": 3600.0,
+    "fields": 4299720,
+    "peak_sample_kib": 4136
+  },
+  "slots": {
+    "seconds": 1800.12,
+    "cycles": 3586,
+    "peak_sample_kib": 39988
+  },
+  "proxy": {
+    "seconds": 1801.352,
+    "waves": 1802,
+    "peak_sample_kib": 586320
+  }
+}
