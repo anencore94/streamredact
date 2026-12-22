@@ -7,9 +7,25 @@ import { pathToFileURL } from 'node:url';
 
 export async function verifyDownload(checksum, page) {
   const manifest = await readFile(checksum, 'utf8');
-  const expected = /^([a-f0-9]{64}) [ *]index\.html\r?\n?$/.exec(manifest);
-  if (!expected) throw new Error('Expected one SHA-256 entry for index.html.');
-  return verifyDigest(expected[1], page);
+  // CI ships one index.html. GitHub releases name it stream-lab.html
+  // and include checksums for package archives in the same manifest.
+  const rows = manifest.replace(/\r?\n$/, '').split(/\r?\n/);
+  const names = new Set();
+  let digest;
+  for (const row of rows) {
+    const entry = /^([a-f0-9]{64}) [ *](index\.html|stream-lab\.html|streamredact-[A-Za-z0-9_.-]+\.(?:whl|tar\.gz|crate))$/.exec(row);
+    if (!entry || names.has(entry[2])) throw new Error('Expected one valid entry per file.');
+    const [, hash, name] = entry;
+    names.add(name);
+    if (name.endsWith('.html')) {
+      if (digest || (name === 'index.html' && rows.length !== 1)) {
+        throw new Error('Expected one unambiguous HTML checksum.');
+      }
+      digest = hash;
+    }
+  }
+  if (!digest) throw new Error('Expected one HTML checksum.');
+  return verifyDigest(digest, page);
 }
 
 async function verifyDigest(expected, page) {

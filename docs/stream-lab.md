@@ -39,7 +39,7 @@ Select **Log line**, enter `한🙂 DEMO-123456!` and set one byte per read. In 
 
 ## Offline use
 
-Download the [0.3.0 offline demo](https://github.com/anencore94/streamredact/releases/download/v0.3.0/stream-lab.html) or save the live page as HTML source with `curl -fL https://anencore94.github.io/streamredact/ -o stream-lab.html` and open it locally. The [original 0.2.1 offline release](https://github.com/anencore94/streamredact/releases/download/v0.2.1/stream-lab.html) supports the slider and both actions. It predates the scenario buttons and Python generator.
+Download the [0.4.0 offline demo](https://github.com/anencore94/streamredact/releases/download/v0.4.0/stream-lab.html) or save the live page as HTML source with `curl -fL https://anencore94.github.io/streamredact/ -o stream-lab.html` and open it locally. The [original 0.2.1 offline release](https://github.com/anencore94/streamredact/releases/download/v0.2.1/stream-lab.html) supports the slider and both actions. It predates the scenario buttons and Python generator.
 
 The display decodes arbitrary bytes for readability. A split UTF-8 character may appear as a replacement character. The engine uses bytes throughout. For structured records see the [five runnable recipes](../examples/streaming/recipes.py).
 
@@ -101,6 +101,8 @@ node examples/stream-lab/trace.test.mjs
 ```
 
 ## Verify a saved copy
+
+For the [0.4.0 release](https://github.com/anencore94/streamredact/releases/tag/v0.4.0), download both `SHA256SUMS` and `stream-lab.html`. From a current checkout, run `node examples/stream-lab/verify-download.mjs SHA256SUMS stream-lab.html`. The checker selects the HTML entry and rejects duplicate entries. On the original 0.4.0 tag, use `grep '  stream-lab.html$' SHA256SUMS | shasum -a 256 -c -` in the download directory.
 
 If you saved the demo as `stream-lab.html`, compare it with the checksum from the successful [Byte lab workflow](https://github.com/anencore94/streamredact/actions/workflows/byte-lab.yml) for the revision being deployed. Download and extract the `verified-byte-lab` artifact into `dist/reference-lab`. From the checkout, run the following with Node 24.
 
