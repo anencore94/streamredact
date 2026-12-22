@@ -1,22 +1,18 @@
-# StreamRedact Go gRPC client interceptors
+# Go client interceptors
 
-Client-side unary and send-stream interceptors for `google.golang.org/grpc`
-on the local Go SDK. The module in `integration/grpc` is separate from the core
-Go module and replaces the SDK with `../../bindings/go` for this checkout.
-
-Full usage, mapping rules, fail-closed statuses and stream limits are in
-[docs/grpc.md](../../docs/grpc.md).
-
-## Run the bufconn tests
-
-Build the WASM scanner first as described in the repository Go guides, then
-point `STREAMREDACT_WASM` at it. With a native scanner build, set
-`STREAMREDACT_TEST_BACKEND=native` and pass the `streamredact_native` tag.
+See the [gRPC guide](../../docs/grpc.md) for installation, registration and scope.
+From the checkout root choose either backend for the loopback tests.
 
 ```sh
-STREAMREDACT_WASM="$PWD/bindings/wasm/target/wasm32-unknown-unknown/release/streamredact_wasm.wasm" \
-  go test -count=1 -v ./integration/grpc
+rustup target add wasm32-unknown-unknown
+cargo build --locked --manifest-path bindings/wasm/Cargo.toml --target wasm32-unknown-unknown --release
+(cd integration/grpc && go test -mod=readonly -count=1 -v ./...)
 ```
 
-Tests that receive neither setting skip with a message rather than claiming a
-scanner result.
+For native Rust on supported systems with cgo enabled, run
+
+```sh
+rustup component add llvm-tools-preview
+scripts/build-go-native.sh
+(cd integration/grpc && STREAMREDACT_TEST_BACKEND=native go test -tags streamredact_native -mod=readonly -race -count=1 -v ./...)
+```
