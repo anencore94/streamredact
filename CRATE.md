@@ -51,6 +51,15 @@ Decode structured fields before inspection and re-encode them for transport. Kee
 
 Migrating from stream-dlp 0.2.0? Change the dependency to `streamredact` and replace `stream_dlp::` imports with `streamredact::`.
 
-## JSON stream filtering in 0.3.0
+## Contact and financial data in 0.4.0
 
-Select multiple JSON string paths and optionally match a sibling field. The filter decodes escapes on selected strings and preserves untouched bytes. Discard partial output on failure. For zero upstream bytes on denial, inspect the full request before dispatch. See the [JSON guide](https://github.com/anencore94/streamredact/blob/v0.3.0/docs/json-stream.md).
+Use `let rules = streamredact::presets::expand(&["pii-global", "finance"], &[])?;`
+and compile once with `let policy = streamredact::Policy::from_rules(&rules)?;`.
+Start a new scan for each logical field. The presets recognize common formats
+and apply a Luhn check to payment cards. They can miss valid identifiers or flag
+unrelated text. Test [positive and near-miss cases](https://github.com/anencore94/streamredact/blob/v0.4.0/docs/presets.md)
+before blocking traffic.
+
+## JSON stream filtering since 0.3.0
+
+Select multiple JSON string paths and optionally match a sibling field. The filter decodes escapes on selected strings and preserves untouched bytes. Discard partial output on failure. For zero upstream bytes on denial, inspect the full request before dispatch. See the [JSON guide](https://github.com/anencore94/streamredact/blob/v0.4.0/docs/json-stream.md).
