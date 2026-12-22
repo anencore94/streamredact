@@ -1,0 +1,62 @@
+static_resources:
+  listeners:
+  - name: guarded
+    address:
+      socket_address: {address: 127.0.0.1, port_value: 19090}
+    per_connection_buffer_limit_bytes: 2097152
+    filter_chains:
+    - filters:
+      - name: envoy.filters.network.http_connection_manager
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+          stat_prefix: guarded
+          route_config:
+            name: guarded
+            virtual_hosts:
+            - name: local
+              domains: ["*"]
+              routes:
+              - match: {path: /v1/chat/completions}
+                route: {cluster: witness}
+          http_filters:
+          - name: envoy.filters.http.ext_authz
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthz
+              transport_api_version: V3
+              failure_mode_allow: false
+              with_request_body:
+                max_request_bytes: 1048576
+                allow_partial_message: false
+                pack_as_bytes: true
+              grpc_service:
+                envoy_grpc: {cluster_name: authorization}
+                timeout: 2s
+          - name: envoy.filters.http.router
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+  clusters:
+  - name: authorization
+    connect_timeout: 1s
+    type: STATIC
+    typed_extension_protocol_options:
+      envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
+        "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
+        explicit_http_config:
+          http2_protocol_options: {}
+    load_assignment:
+      cluster_name: authorization
+      endpoints:
+      - lb_endpoints:
+        - endpoint:
+            address:
+              socket_address: {address: 127.0.0.1, port_value: 19091}
+  - name: witness
+    connect_timeout: 1s
+    type: STATIC
+    load_assignment:
+      cluster_name: witness
+      endpoints:
+      - lb_endpoints:
+        - endpoint:
+            address:
+              socket_address: {address: 127.0.0.1, port_value: 19092}

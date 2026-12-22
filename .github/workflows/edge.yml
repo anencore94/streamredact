@@ -1,0 +1,25 @@
+name: Envoy gateway
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/edge.yml'
+      - 'integration/extauthz/**'
+      - 'bindings/go/**'
+      - 'bindings/wasm/**'
+      - 'Cargo.toml'
+permissions:
+  contents: read
+jobs:
+  envoy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: rustup component add llvm-tools-preview
+      - run: scripts/build-go-native.sh
+      - run: integration/extauthz/check.sh
+        env:
+          GOTOOLCHAIN: go1.27.4
