@@ -24,7 +24,7 @@ STREAMREDACT_TEST_NATIVE_HOOK=1 "$root/scripts/check-installed-scenarios.sh" "$p
 "$root/scripts/check-python-first-run.sh" "$python"
 "$python" -I "$root/integration/optional/test_json_stream.py" -v
 "$python" -I "$root/integration/optional/test_egress.py" -v
-# xds-protos in the proxy environment can overwrite the OTLP protobuf modules.
+# xds-protos from the substrate extra can overwrite the OTLP protobuf modules.
 "$python" -I -m venv "$stage/gateway"
 gateway="$stage/gateway/bin/python"
 PIP_CONFIG_FILE=/dev/null "$gateway" -I -m pip --isolated --require-virtualenv install \

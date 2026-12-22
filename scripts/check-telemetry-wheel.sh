@@ -1,5 +1,5 @@
 #!/bin/sh
-# A standalone gateway has no need for the proxy's xds-protos dependency.
+# A standalone gateway has no need for the Substrate adapter's xds-protos dependency.
 set -eu
 python=${1:?python interpreter}
 source=${2:?absolute wheel path or exact X.Y.Z version}

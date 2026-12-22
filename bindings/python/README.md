@@ -12,7 +12,7 @@ A log reader gets `ticket DEMO-12` and then `3456 closed`. Neither chunk contain
 - **Block a request** when denial must mean zero provider bytes. Hold the entire request, scan it and only connect or send after an allow decision.
 
 ```sh
-python -m pip install 'streamredact==0.3.0'
+python -m pip install 'streamredact==0.4.0'
 ```
 
 ```python
@@ -39,7 +39,7 @@ StreamRedact checks AI agent tool arguments and results locally before they leav
 For a local wheel, add `--no-index --find-links ./wheels` to the install command. From a source checkout, use `python -m pip install ./bindings/python` instead.
 
 ```sh
-python -m pip install 'streamredact==0.3.0'
+python -m pip install 'streamredact==0.4.0'
 streamredact evaluate --demo
 streamredact scan --preset secrets --preset pii-kr .   # rule, line, column; never the value
 streamredact presets --patterns                         # list the built-in rules
@@ -109,7 +109,7 @@ Use authenticated host IDs and ordered turns from zero. Refuse dispatch on excep
 Install the development wheel with the `gateway` extra. In an activated environment with the wheel in `./wheels`, run the following commands after setting `STREAMREDACT_CLIENT_TOKEN` and `STREAMREDACT_UPSTREAM_TOKEN` to different secrets. The latter is your Bifrost virtual key or LiteLLM proxy key.
 
 ```sh
-python -m pip install 'streamredact[gateway]==0.3.0'
+python -m pip install 'streamredact[gateway]==0.4.0'
 printf '%s\n' '{"dlp_patterns":["DEMO-[0-9]{6}"]}' > policy.json
 streamredact-gateway --gateway bifrost --base-url http://127.0.0.1:8080 --model openai/gpt-4o-mini --policy policy.json
 ```
@@ -143,7 +143,7 @@ python -m streamredact evaluate --demo
 Install the published package in a Python virtual environment. It includes the agent and code APIs.
 
 ```sh
-python -m pip install 'streamredact==0.3.0'
+python -m pip install 'streamredact==0.4.0'
 ```
 
 ```python
@@ -231,7 +231,7 @@ A caller building its own gateway can open a `scanner.chat_stream()` session and
 Install the adapter extra in the proxy's Python environment. The development scenario suite uses LiteLLM 1.113.0.
 
 ```sh
-python -m pip install 'streamredact[litellm]==0.3.0'
+python -m pip install 'streamredact[litellm]==0.4.0'
 ```
 
 Save this as `litellm.yaml`.
@@ -381,10 +381,28 @@ For many fields, create a `Scanner(patterns, [])` once and call its `redactor()`
 
 ## Migrating from stream-dlp 0.2.0
 
-Install `streamredact==0.3.0` in a fresh environment. Switch Python imports from `stream_dlp` to `streamredact` and from `stream_dlp_adapter` to `streamredact_adapter`. Use the `streamredact`, `streamredact-gateway` and `streamredact-tool-hook` commands. Update LiteLLM class names from `StreamDlp` and `StreamDlpGuardrail` to `StreamRedact` and `StreamRedactGuardrail`. Change the default guardrail name to `streamredact` and the environment variable prefix to `STREAMREDACT_`. Keep existing `dlp_` policy keys. Recheck a permitted and a denied request before switching traffic.
+Install `streamredact==0.4.0` in a fresh environment. Switch Python imports from `stream_dlp` to `streamredact` and from `stream_dlp_adapter` to `streamredact_adapter`. Use the `streamredact`, `streamredact-gateway` and `streamredact-tool-hook` commands. Update LiteLLM class names from `StreamDlp` and `StreamDlpGuardrail` to `StreamRedact` and `StreamRedactGuardrail`. Change the default guardrail name to `streamredact` and the environment variable prefix to `STREAMREDACT_`. Keep existing `dlp_` policy keys. Recheck a permitted and a denied request before switching traffic.
 
 ## JSON stream filtering in 0.3.0
 
-Select multiple JSON string paths and optionally match a sibling field. The filter decodes escapes on selected strings and preserves untouched bytes. Discard partial output on failure. For zero upstream bytes on denial, inspect the full request before dispatch. See the [JSON guide](https://github.com/anencore94/streamredact/blob/v0.3.0/docs/json-stream.md).
+Select multiple JSON string paths and optionally match a sibling field. The filter decodes escapes on selected strings and preserves untouched bytes. Discard partial output on failure. For zero upstream bytes on denial, inspect the full request before dispatch. See the [JSON guide](https://github.com/anencore94/streamredact/blob/v0.4.0/docs/json-stream.md).
 
-Install `streamredact[contextforge]==0.3.0` for the optional CPEX tool hooks. Follow the [MCP gateway guide](https://github.com/anencore94/streamredact/blob/v0.3.0/docs/mcp-gateway.md) for setup and limitations.
+Install `streamredact[contextforge]==0.4.0` for the optional CPEX tool hooks. Follow the [MCP gateway guide](https://github.com/anencore94/streamredact/blob/v0.4.0/docs/mcp-gateway.md) for setup and limitations.
+
+## New in 0.4.0
+
+For a standalone gateway, use a separate virtual environment and install
+`python -m pip install 'streamredact[gateway,telemetry]==0.4.0'`. The optional
+`--reload-seconds 2` polls an unsigned policy file and keeps the last valid
+policy on error. The optional `--otlp-metrics-endpoint` takes a full OTLP/HTTP
+metrics URL. Avoid installing `xds-protos` in this environment because it can
+overwrite OTLP modules. See the [operations guide](https://github.com/anencore94/streamredact/blob/v0.4.0/integration/gateways.md#live-policy-updates-and-metrics).
+
+Try `streamredact scan --preset pii-global --preset finance ./fixtures`
+with synthetic inputs first. These opt-in rules detect common shapes. Check
+the [rule boundaries](https://github.com/anencore94/streamredact/blob/v0.4.0/docs/presets.md)
+before applying them to people’s data.
+
+If upgrading LiteLLM guardrails, replay tool histories before rollout.
+Escaped JSON arguments and encoded tool results can now block requests that
+previously passed. For MCP clients see the [integration examples](https://github.com/anencore94/streamredact/blob/v0.4.0/docs/interceptors.md).

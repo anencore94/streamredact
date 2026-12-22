@@ -15,7 +15,7 @@ Use Rust 1.85 or newer. To experiment without installing Rust, [open the browser
 ```sh
 cargo new --bin redact-example
 cd redact-example
-cargo add streamredact@0.3.0
+cargo add streamredact@0.4.0
 ```
 
 Replace `src/main.rs` with this complete program. Run `cargo run --quiet` to print `ticket [ID] closed`.
@@ -41,7 +41,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 The empty slice in `Policy::compile` means no proximity rules. The regex ignores ASCII case by default. Its trailing `\b` leaves `DEMO-1234567` intact. Call `finish` once to release the tail and get the number of replaced groups.
 
 - **Delete** with `policy.redactor()`. Its `finish` returns `()` on success, so omit the count assertion. The output becomes `ticket  closed`.
-- **Complete fields** in a development checkout can use `let count = policy.replace_field(input, b"[ID]", &mut out)?;` with a borrowed byte slice. Adjacent matches get separate markers. Overlaps share one. Check staged output before forwarding if the policy also applies to the replacement text.
+- **Complete fields** in 0.4.0 can use `let count = policy.replace_field(input, b"[ID]", &mut out)?;` with a borrowed byte slice. Adjacent matches get separate markers. Overlaps share one. Check staged output before forwarding if the policy also applies to the replacement text.
 - **Replace** with `policy.replacer_shared(b"[ID]")` as above. Clone the `Arc` to share the compiled policy and start a fresh stream for each field.
 - **Block** with `policy.scan()`. Hold the complete request until every field passes. Only then connect and send. A streaming writer cannot recall earlier output.
 
