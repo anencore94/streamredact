@@ -2,6 +2,14 @@
 
 Use this guide when adding StreamRedact to an application. For a walkthrough see the [human README](README.md). For changes to this repository follow [AGENTS.md](AGENTS.md).
 
+First locate the [last trusted write](docs/egress.md). Check a typed request after
+all edits or inspect the final uncompressed body before signing and sending.
+For zero upstream bytes, stage the whole bounded request and dispatch only
+after success. Run `python -I examples/egress.py` and
+`python -I integration/optional/test_egress.py -v` from the checkout.
+Check the receiver's bytes on every route, including retries and fallbacks.
+Keep semantic authorization and tool execution checks in the host.
+
 For [synthetic financial controls](docs/finance.md), install the checkout wheel and run
 `python -I integration/optional/test_finance.py -v`. Keep screening decisions and
 approval records outside model input. Never retry an uncertain payment automatically.

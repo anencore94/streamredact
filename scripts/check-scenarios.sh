@@ -23,6 +23,7 @@ PIP_CONFIG_FILE=/dev/null "$python" -I -m pip --isolated --require-virtualenv in
 STREAMREDACT_TEST_NATIVE_HOOK=1 "$root/scripts/check-installed-scenarios.sh" "$python"
 "$root/scripts/check-python-first-run.sh" "$python"
 "$python" -I "$root/integration/optional/test_json_stream.py" -v
+"$python" -I "$root/integration/optional/test_egress.py" -v
 "$python" -I "$root/integration/optional/test_interceptors.py" -v
 "$python" -I "$root/integration/optional/test_finance.py" -v
 "$python" -I "$root/integration/optional/test_dense_masking.py" -v
