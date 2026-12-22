@@ -2,6 +2,23 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Before 1.0, a minor release may change public APIs; each change is listed here. Python and Rust share a version from 0.2.0.
 
+## StreamRedact 0.4.0 — 2026-12-22
+
+- **Gateway operations.** An unsigned policy can reload without restarting. Failed replacements keep the last working guard. Requests use the same snapshot for request and response checks. The optional `telemetry` extra exports inspection counts, durations and reload outcomes over OTLP/HTTP. [Setup and limitations](integration/gateways.md#live-policy-updates-and-metrics).
+- **Opt-in rules.** [Global contacts and finance](docs/presets.md#pii-global) cover common email addresses, international phone and IBAN candidates, labeled bank details and Luhn-checked cards. The shared card rule runs once. These are detection heuristics. They cannot establish compliance.
+- **LiteLLM and MCP.** The unified hook checks escaped function arguments and JSON-encoded tool results. Previously allowed traffic may now be denied, even in mask mode. Replay [all three routes](integration/gateways.md#litellm-on-every-route) before upgrading. New [client and server adapters](docs/interceptors.md) cover selected SDK and FastMCP flows. [Synthetic financial controls](docs/finance.md) demonstrate validator and mutator ordering.
+- **Rust and Go.** Use [borrowed complete fields](docs/stream-redaction.md) when the complete value is available. The Go SDK includes direct inspection and masking paths for Bifrost and MCP. Compare [policy costs](benchmarks/policy-cost.md) by workload.
+- **Source integrations.** The tagged repository includes [NGINX on Kubernetes](integration/kind/README.md), Envoy [ext_authz](integration/extauthz/README.md) and [ext_proc](integration/envoy/README.md), [gRPC client interceptors](docs/grpc.md), a [custom Collector processor](integration/collector/README.md) and [stock Collector and Fluent Bit configs](integration/logs/README.md). Build and validate these examples separately.
+
+**Upgrade checks.** Validate inline patterns and proximity entries before deployment.
+Malformed rule types now fail during policy loading. The buffered Envoy processor
+rejects range requests and partial responses. Use complete bodies without trailers.
+Install the gateway telemetry and Substrate extras in separate environments
+because their protobuf packages can install conflicting files.
+
+A request can be denied with zero provider body bytes only before dispatch.
+Streamed output, replies and messages already sent cannot be recalled.
+
 ## StreamRedact 0.3.0 — 2026-12-21
 
 - **Streaming JSON.** Select up to 128 compatible string paths and apply an optional sibling condition. Rust and Python expose the filter directly. The native Go binding is available from the tagged source. [Examples and limits](docs/json-stream.md).

@@ -15,7 +15,7 @@ Use Rust 1.85 or newer. To experiment without installing Rust, [open the browser
 ```sh
 cargo new --bin redact-example
 cd redact-example
-cargo add streamredact@0.3.0
+cargo add streamredact@0.4.0
 ```
 
 Replace `src/main.rs` with this complete program. Run `cargo run --quiet` to print `ticket [ID] closed`.
@@ -41,7 +41,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 The empty slice in `Policy::compile` means no proximity rules. The regex ignores ASCII case by default. Its trailing `\b` leaves `DEMO-1234567` intact. Call `finish` once to release the tail and get the number of replaced groups.
 
 - **Delete** with `policy.redactor()`. Its `finish` returns `()` on success, so omit the count assertion. The output becomes `ticket  closed`.
-- **Complete fields** in a development checkout can use `let count = policy.replace_field(input, b"[ID]", &mut out)?;` with a borrowed byte slice. Adjacent matches get separate markers. Overlaps share one. Check staged output before forwarding if the policy also applies to the replacement text.
+- **Complete fields** in 0.4.0 can use `let count = policy.replace_field(input, b"[ID]", &mut out)?;` with a borrowed byte slice. Adjacent matches get separate markers. Overlaps share one. Check staged output before forwarding if the policy also applies to the replacement text.
 - **Replace** with `policy.replacer_shared(b"[ID]")` as above. Clone the `Arc` to share the compiled policy and start a fresh stream for each field.
 - **Block** with `policy.scan()`. Hold the complete request until every field passes. Only then connect and send. A streaming writer cannot recall earlier output.
 
@@ -51,6 +51,15 @@ Decode structured fields before inspection and re-encode them for transport. Kee
 
 Migrating from stream-dlp 0.2.0? Change the dependency to `streamredact` and replace `stream_dlp::` imports with `streamredact::`.
 
-## JSON stream filtering in 0.3.0
+## Contact and financial data in 0.4.0
 
-Select multiple JSON string paths and optionally match a sibling field. The filter decodes escapes on selected strings and preserves untouched bytes. Discard partial output on failure. For zero upstream bytes on denial, inspect the full request before dispatch. See the [JSON guide](https://github.com/anencore94/streamredact/blob/v0.3.0/docs/json-stream.md).
+Use `let rules = streamredact::presets::expand(&["pii-global", "finance"], &[])?;`
+and compile once with `let policy = streamredact::Policy::from_rules(&rules)?;`.
+Start a new scan for each logical field. The presets recognize common formats
+and apply a Luhn check to payment cards. They can miss valid identifiers or flag
+unrelated text. Test [positive and near-miss cases](https://github.com/anencore94/streamredact/blob/v0.4.0/docs/presets.md)
+before blocking traffic.
+
+## JSON stream filtering since 0.3.0
+
+Select multiple JSON string paths and optionally match a sibling field. The filter decodes escapes on selected strings and preserves untouched bytes. Discard partial output on failure. For zero upstream bytes on denial, inspect the full request before dispatch. See the [JSON guide](https://github.com/anencore94/streamredact/blob/v0.4.0/docs/json-stream.md).

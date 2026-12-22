@@ -16,3 +16,4 @@ PIP_CONFIG_FILE=/dev/null "$python" -I -m pip --isolated --require-virtualenv \
     --index-url https://pypi.org/simple --report pip-report.json \
     "streamredact[litellm,gateway,signed-approval]==$version" "litellm[proxy]==1.113.0"
 "$root/scripts/check-installed-scenarios.sh" "$python" --pip-report "$stage/pip-report.json"
+"$root/scripts/check-telemetry-wheel.sh" "$python" "$version"

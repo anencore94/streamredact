@@ -31,6 +31,8 @@ on:
       - 'integration/optional/test_chunk_iterators.py'
       - 'integration/optional/test_python_guide.py'
       - 'integration/optional/test_dense_masking.py'
+      - 'integration/optional/test_operations.py'
+      - 'scripts/check-telemetry-wheel.sh'
       - '.github/workflows/candidate-wheels.yml'
 
 permissions:
@@ -113,6 +115,11 @@ jobs:
           PY
           scripts/check-python-first-run.sh "$py"
           scripts/check-installed-scenarios.sh "$py"
+      - name: Exercise the standalone gateway with a real OTLP receiver
+        shell: bash
+        run: |
+          wheels=("$GITHUB_WORKSPACE"/dist/candidate/*.whl)
+          scripts/check-telemetry-wheel.sh python "${wheels[0]}"
       - name: Test synthetic policy rollout and restore
         shell: bash
         run: |
