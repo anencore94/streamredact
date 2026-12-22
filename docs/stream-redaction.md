@@ -67,7 +67,7 @@ cargo new --quiet --vcs none "$demo/log-filter"
 cp examples/streaming/gzip_log.rs "$demo/log-filter/src/main.rs"
 (
   cd "$demo/log-filter" || exit 1
-  cargo add -q streamredact@=0.3.0 flate2@=1.1.11 || exit 1
+  cargo add -q streamredact@=0.4.0 flate2@=1.1.11 || exit 1
   { printf 'ticket DEMO-12' | gzip -c; printf '3456 closed\n' | gzip -c; } | cargo run --quiet | gzip -dc
 )
 ```

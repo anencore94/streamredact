@@ -18,6 +18,15 @@ test('verify a renamed page, reject truncation and ambiguous manifests', async t
     await writeFile(manifest, line);
     assert.equal(await verifyDownload(manifest, page), hash);
   }
+  const release = hash+'  stream-lab.html\n';
+  const wheel = '0'.repeat(64)+'  streamredact-0.4.0-cp310-abi3-macosx_11_0_arm64.whl\n';
+  await writeFile(manifest, wheel + release);
+  assert.equal(await verifyDownload(manifest, page), hash);
+  for (const invalid of [wheel, release+release, release+wheel+wheel, release+hash+'  index.html\n', release+'broken']) {
+    await writeFile(manifest, invalid);
+    await assert.rejects(verifyDownload(manifest, page), /Expected one/);
+  }
+  await writeFile(manifest, release);
   await writeFile(page, 'ab');
   await assert.rejects(verifyDownload(manifest, page), /differs/);
   for (const text of ['', hash+'  old.html', (hash+'  index.html\n').repeat(2)]) {

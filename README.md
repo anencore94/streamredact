@@ -26,9 +26,9 @@ Synthetic 1 MiB decoded fields on Apple M2. Compare within a row. The JSON rows 
 
 **Need zero provider bytes on denial?** Hold the entire bounded request until it passes. Streaming redaction can release earlier bytes and cannot recall them. Only configured fields are covered.
 
-**[Try it in your browser](https://anencore94.github.io/streamredact/)** · [Download offline (0.3.0)](https://github.com/anencore94/streamredact/releases/download/v0.3.0/stream-lab.html) · [Demo walkthrough](docs/stream-lab.md) · [README for coding agents](README.agent.md) · [Rust API](docs/stream-redaction.md) · MIT
+**[Try it in your browser](https://anencore94.github.io/streamredact/)** · [Download offline (0.4.0)](https://github.com/anencore94/streamredact/releases/download/v0.4.0/stream-lab.html) · [Demo walkthrough](docs/stream-lab.md) · [README for coding agents](README.agent.md) · [Rust API](docs/stream-redaction.md) · MIT
 
-**0.3.0** · [PyPI](https://pypi.org/project/streamredact/0.3.0/) · [crates.io](https://crates.io/crates/streamredact/0.3.0) · [Changelog](CHANGELOG.md) · [Run a three-route LiteLLM pilot](docs/rollout.md#repeat-a-local-rollout)
+**[0.4.0 release and Python wheels](https://github.com/anencore94/streamredact/releases/tag/v0.4.0)** · [PyPI](https://pypi.org/project/streamredact/) · [crates.io](https://crates.io/crates/streamredact/0.4.0) · [Changelog](CHANGELOG.md) · [Run a three-route LiteLLM pilot](docs/rollout.md#repeat-a-local-rollout)
 
 **Working with images or audio?** [Mask a ticket in a PNG and mute one spoken digit in a WAV](examples/media/README.md). The optional offline adapters use OCR coordinates and word timestamps to edit the files. For text-only exports, [filter a support summary or live captions](docs/json-and-media.md).
 
@@ -136,7 +136,7 @@ guardrails:
 | Go agent, Bifrost Go SDK, kagent model or JavaScript runtime | [WebAssembly](docs/go-wasm.md) or [native Rust via cgo](docs/go-native.md) for Go |
 | Bifrost HTTP gateway | [Run the front proxy](integration/gateways.md#start-the-front-proxy) with a scoped virtual key |
 | FastMCP 3 server (checkout) | [Run a local demo](docs/interceptors.md#fastmcp-3-server) to deny a call before execution and mask the returned text, structured content and metadata. |
-| MCP gateway | [ContextForge plugin and native Go relay with optional sessions](docs/mcp-gateway.md) · Block calls before dispatch and mask text results from JSON or SSE. Build the Go relay from the v0.3.0 tag. |
+| MCP gateway | [ContextForge plugin and native Go relay with optional sessions](docs/mcp-gateway.md) · Block calls before dispatch and mask text results from JSON or SSE. Build the Go relay from the v0.4.0 tag. |
 | Python MCP SDK 2.4.0 (checkout) | [Client](docs/interceptors.md#python-sdk-client) to stop transmission or [server](docs/interceptors.md#python-sdk-server) to protect the tool for every caller. |
 | MCP tool service, kagent or Agent Substrate | [Service wrappers, network policy examples and Envoy processor](integration/agent-egress.md) |
 | Teams evaluating adoption | [Pilot evidence and rollback](docs/rollout.md) · [Coverage, alternatives and gaps](docs/scope.md) · [Threat model](docs/threat-model.md) · [Benchmark scorecard](benchmarks/SCORECARD.md) · [Security policy](SECURITY.md) |
@@ -241,7 +241,7 @@ From a checkout with Rust 1.85+, run `cargo run --locked --example quickstart`. 
 
 To try concurrent streams, run `cargo run --locked --release --example redact_streams`. It shares one policy across 1,000 streams on eight threads.
 
-For a whole-field verdict, use the scanner below. Add `streamredact = "0.3.0"` to your dependencies.
+For a whole-field verdict, use the scanner below. Add `streamredact = "0.4.0"` to your dependencies.
 
 ```rust
 use streamredact::{Hit, Policy};
@@ -300,6 +300,7 @@ Rust 1.85 or newer is required for the core. Run `cargo test --locked --release 
 
 | Usage scenario | Expected outcome | Executable test |
 | --- | --- | --- |
+| A developer verifies the downloaded [offline demo](docs/stream-lab.md#verify-a-saved-copy) with the release SHA256SUMS file. | Only the matching page passes. Ambiguous HTML entries, duplicated files and malformed lines fail. | [Node download tests](examples/stream-lab/download.test.mjs) |
 | A payment tool receives international contact or account details. | Opt in to `pii-global` or `finance`, with one checksum check for shared card rules. | [Rule limits](docs/presets.md#pii-global) · [Split tests](tests/presets.rs) · [Python](integration/test_presets.py) |
 | A team replays labeled tool calls, results and Chat inputs before enabling a policy. | The CLI emits counts and mismatched line numbers, exits 1 for a mismatch and rejects invalid rows with exit 2. | [Pilot](docs/pilot.md) · [Installed CLI tests](integration/test_evaluate.py) |
 | A tool returns a long token before a renamed code excerpt or a protected ID. | Skip only verified word bytes. Retain the delimiter, rule and original byte offsets across reads. | [All delimiter bytes](tests/renames.rs) · [Go and Bifrost timings](benchmarks/bifrost-responses.md#long-identifier-cost) |
