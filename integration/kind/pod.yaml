@@ -20,8 +20,10 @@ spec:
       args: [--gateway, litellm, --model, demo, --policy, /rules/policy.json,
              --base-url, 'http://127.0.0.1:9080', --reload-seconds, '0.25', --max-in-flight, '32']
       env:
-        - {name: STREAMREDACT_CLIENT_TOKEN, value: test-client}
-        - {name: STREAMREDACT_UPSTREAM_TOKEN, value: test-upstream}
+        - name: STREAMREDACT_CLIENT_TOKEN
+          valueFrom: {secretKeyRef: {name: test-tokens, key: client}}
+        - name: STREAMREDACT_UPSTREAM_TOKEN
+          valueFrom: {secretKeyRef: {name: test-tokens, key: upstream}}
       resources:
         limits: {cpu: '1', memory: 256Mi}
       volumeMounts:
@@ -35,6 +37,9 @@ spec:
       image: streamredact-test:local
       imagePullPolicy: Never
       command: [python, /test/probe.py, server]
+      env:
+        - name: EXPECTED_TOKEN
+          valueFrom: {secretKeyRef: {name: test-tokens, key: upstream}}
       volumeMounts:
         - {name: fixture, mountPath: /test, readOnly: true}
         - {name: rules, mountPath: /rules, readOnly: true}

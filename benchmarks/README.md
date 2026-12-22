@@ -1,5 +1,7 @@
 # Reproduce the StreamRedact benchmarks
 
+[Budget per-policy inspection costs](policy-cost.md) for Chat requests across five policies, three body sizes and both allow and deny outcomes.
+
 For agent DLP comparisons, use the [isolated peer benchmark](peers/README.md). It runs labeled controls, split sessions and separate Rust and HTTP workloads without provider keys.
 
 Run the commands below from the repository root. The checked-in results describe synthetic fixtures on one host. See the [benchmark scorecard](SCORECARD.md) for the measured trade-offs and [full results](results/README.md) for host and fixture details.
