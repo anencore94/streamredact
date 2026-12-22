@@ -276,6 +276,10 @@ python -I integration/test_gateway_transport.py -v
 
 ## Live policy updates and metrics
 
+Use a dedicated gateway environment. The LiteLLM proxy dependency tree can include
+`xds-protos` (observed with 1.86.1), which installs a conflicting copy of
+`opentelemetry/proto/common/v1/common_pb2.py`. This can prevent OTLP startup.
+Keep the proxy and standalone exporter in separate environments.
 Install the checkout with `uv pip install 'bindings/python[gateway,telemetry]'`.
 Set the two gateway tokens as above and run the standalone process with a trusted local file.
 
