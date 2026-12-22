@@ -28,3 +28,26 @@ consumption. Linux VmHWM is the high-water RSS of the current gateway process
 since startup. VmRSS is a snapshot after the phase.
 This measures a single Pod with simulated provider responses, excluding external networking,
 TLS, multi-replica convergence and real model latency.
+
+## Reproduction record
+
+[Linux CI run 50959398702](https://github.com/anencore94/streamredact/actions/runs/50959398702)
+used revision `79c62dad7f98`, the default `integration/kind/run.sh` settings,
+12 clients and 3,000 requests per phase. The peer reached NGINX only.
+In each phase the witness received 1,500 requests, exactly 41,590,500 allowed
+body bytes and zero credential errors. The other 1,500 requests were denied
+with zero additional provider body bytes. The time measurements exclude
+configuration propagation, restarts and the separate routing and auth probes.
+
+| Phase | Requests/s | p95 ms | p99 ms | Gateway VmHWM KiB |
+| --- | ---: | ---: | ---: | ---: |
+| Initial | 1032.4 | 16.85 | 24.68 | 44372 |
+| Invalid policy | 1020.3 | 16.94 | 19.52 | 44196 |
+| Replacement | 990.1 | 17.50 | 30.09 | 44716 |
+| Container restart | 1034.1 | 16.63 | 24.08 | 44860 |
+| New credentials | 1087.2 | 15.82 | 16.80 | 44540 |
+
+A shared runner and loopback traffic make the timing illustrative only.
+This run checks behavior after each change. It does not measure availability
+during a restart. Use the [per-policy cost benchmark](../../benchmarks/policy-cost.md)
+to separate CPU and process memory from HTTP round trips.
