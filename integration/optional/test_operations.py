@@ -42,6 +42,18 @@ class Operations(unittest.IsolatedAsyncioTestCase):
         return [p for r in data.resource_metrics for s in r.scope_metrics
                 for m in s.metrics if m.name.endswith(name) for p in m.data.data_points]
 
+    def test_incompatible_exporter_stops_startup(self):
+        from contextlib import redirect_stderr
+        from io import StringIO
+        from streamredact_adapter.gateway import main
+        argv = ["gateway", "--gateway", "litellm", "--base-url", "http://localhost:9000",
+                "--model", "demo", "--policy", str(self.path),
+                "--otlp-metrics-endpoint", "http://localhost:4318/v1/metrics"]
+        with patch("sys.argv", argv), redirect_stderr(StringIO()) as err, self.assertRaises(SystemExit):
+            with patch("streamredact_adapter.operations.otlp_provider", side_effect=ImportError):
+                main()
+        self.assertIn("without xds-protos", err.getvalue())
+
     def test_approval_cannot_reload(self):
         from unittest.mock import patch
         from contextlib import redirect_stderr

@@ -435,7 +435,7 @@ def main():
                 try:
                     provider = otlp_provider(endpoint)
                 except ImportError:
-                    parser.error("install streamredact with the telemetry extra")
+                    parser.error("OTLP unavailable. Install streamredact[gateway,telemetry] in a dedicated environment without xds-protos")
                 resources.callback(provider.shutdown)
                 args["meter"] = provider.get_meter("streamredact.gateway")
             app = create_gateway(policy, token=os.getenv("STREAMREDACT_UPSTREAM_TOKEN"),

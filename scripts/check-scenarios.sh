@@ -19,12 +19,17 @@ python="$stage/venv/bin/python"
 cd "$stage"
 PIP_CONFIG_FILE=/dev/null "$python" -I -m pip --isolated --require-virtualenv install \
     --config-settings=maturin.build-args=--locked \
-    "$root/examples/private-policy" "$root/bindings/python[litellm,substrate,gateway,signed-approval,telemetry]" 'litellm[proxy]==1.113.0'
+    "$root/examples/private-policy" "$root/bindings/python[litellm,substrate,gateway,signed-approval]" 'litellm[proxy]==1.113.0'
 STREAMREDACT_TEST_NATIVE_HOOK=1 "$root/scripts/check-installed-scenarios.sh" "$python"
 "$root/scripts/check-python-first-run.sh" "$python"
 "$python" -I "$root/integration/optional/test_json_stream.py" -v
 "$python" -I "$root/integration/optional/test_egress.py" -v
-"$python" -I "$root/integration/optional/test_operations.py" -v
+# xds-protos in the proxy environment can overwrite the OTLP protobuf modules.
+"$python" -I -m venv "$stage/gateway"
+gateway="$stage/gateway/bin/python"
+PIP_CONFIG_FILE=/dev/null "$gateway" -I -m pip --isolated --require-virtualenv install \
+    --config-settings=maturin.build-args=--locked "$root/bindings/python[gateway,telemetry]"
+"$gateway" -I "$root/integration/optional/test_operations.py" -v
 "$python" -I "$root/integration/optional/test_interceptors.py" -v
 "$python" -I "$root/integration/optional/test_finance.py" -v
 "$python" -I "$root/integration/optional/test_dense_masking.py" -v
