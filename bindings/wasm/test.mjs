@@ -117,3 +117,17 @@ if (abi.dlp_preview) {
   assert.equal(abi.dlp_preview_marker(0, 1), -1);
   assert.equal(abi.dlp_finish(), 0);
 }
+
+// An operator's card rule keeps its index and checksum when presets overlap.
+const cards = await createScanner(wasm, {
+  dlp_patterns: [String.raw`\b[0-9](?:[ -]?[0-9]){12,18}\b`],
+  dlp_luhn: [0],
+  dlp_presets: ["finance", "pii-kr"],
+});
+for (const [number, expected] of [["4111111111111111", 0], ["4111111111111112", undefined]]) {
+  cards.begin();
+  cards.push(Buffer.from(number.slice(0, 7)));
+  cards.push(Buffer.from(number.slice(7)));
+  assert.equal(cards.finish()?.rule, expected);
+}
+await assert.rejects(createScanner(wasm, {dlp_presets: ["finance"], dlp_luhn: [0]}));

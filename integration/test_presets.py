@@ -34,6 +34,20 @@ class PresetPolicyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             preset_rules("nope")
 
+    def test_bad_inline_types_nested_policy_and_operator_dedup(self):
+        for setting in ({"dlp_patterns": "abc"}, {"dlp_proximity": ["abc"]},
+                        {"dlp_proximity": [["a", "b", True]]}):
+            with self.assertRaises(ValueError):
+                _compile_rules(setting)
+        with TemporaryDirectory() as temp:
+            p = Path(temp) / "rules.json"
+            p.write_text("[" * 10000 + "]" * 10000)
+            with self.assertRaises(ValueError):
+                load_agent_policy(p)
+        card = next(pattern for _, pattern, checked in preset_rules("finance") if checked)
+        patterns, checks, labels = expand_presets(["finance", "pii-kr"], [card], [0])
+        self.assertEqual((patterns.count(card), checks, labels[0]), (1, [0], "pattern/0"))
+
     def test_operator_rules_keep_indices_and_names_follow_rule_order(self):
         patterns, luhn, names = expand_presets(["pii-kr"], [r"\bDEMO-[0-9]{6}\b", r"4[0-9]{15}"], [1])
         self.assertEqual(names[:2], ["pattern/0", "pattern/1"])

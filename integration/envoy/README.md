@@ -48,3 +48,8 @@ requests and place trusted rewrites ahead of the processor.
 - Use `-mask-responses=false` to withhold matching replies. Choose byte limits
   with `-max-request-bytes` and `-max-response-bytes` and align Envoy limits.
   Do not forward traffic on a scanner error or register routes bypassing the filter.
+
+Range requests, partial responses and HTTP trailers are unsupported. Declared
+trailers and range headers cause rejection. A body lacking the final stream
+flag is withheld even if the next message would have been trailers. Keep
+trailer-bearing routes out of this deployment.

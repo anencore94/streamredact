@@ -13,6 +13,7 @@ import argparse
 import http.client
 import json
 import math
+import socket
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
@@ -342,7 +343,7 @@ class ForwarderHandler(BaseHTTPRequestHandler):
                 self.server.replacement,
                 self.server.max_body_bytes,
             )
-            if len(clean) > MAX_BODY_BYTES * 2:
+            if len(clean) > self.server.max_body_bytes * 2:
                 raise RequestError(413, "redacted output exceeds limit")
             forward_upstream(upstream, clean)
             self._respond(200, success)
@@ -383,6 +384,8 @@ class LogsForwarderServer(ThreadingHTTPServer):
             raise ValueError("scanner is required")
         if max_body_bytes <= 0:
             raise ValueError("max_body_bytes must be positive")
+        if address[0] == "::1":
+            self.address_family = socket.AF_INET6
         self.scanner = scanner
         self.otlp_upstream = otlp_upstream
         self.fluent_upstream = fluent_upstream
@@ -455,6 +458,8 @@ def main(argv=None) -> int:
         replacement=replacement,
     )
     host, port = server.server_address[:2]
+    if ":" in host:
+        host = f"[{host}]"
     print(f"streamredact logs forwarder listening on http://{host}:{port}", flush=True)
     try:
         server.serve_forever()

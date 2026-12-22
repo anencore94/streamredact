@@ -73,7 +73,7 @@ func collectValue(fd protoreflect.FieldDescriptor, v protoreflect.Value, out *[]
 				*out = append(*out, Field{Text: entry.key.Value().String()})
 			}
 			value := v.Map().Get(entry.key)
-			if err := collectSingle(valueDesc, value, out, depth+1); err != nil {
+			if err := collectSingle(valueDesc, value, out, depth); err != nil {
 				return err
 			}
 		}
@@ -85,7 +85,7 @@ func collectValue(fd protoreflect.FieldDescriptor, v protoreflect.Value, out *[]
 			return errExtract
 		}
 		for i := 0; i < list.Len(); i++ {
-			if err := collectSingle(fd, list.Get(i), out, depth+1); err != nil {
+			if err := collectSingle(fd, list.Get(i), out, depth); err != nil {
 				return err
 			}
 		}

@@ -479,3 +479,22 @@ func TestNoBodyFlow(t *testing.T) {
 		t.Fatalf("missing response headers response: %T", responses[1].GetResponse())
 	}
 }
+
+func TestPartialTransferRejected(t *testing.T) {
+	c := startTestProcessor(t, Options{MaskResponses: true})
+	for _, h := range []*corev3.HeaderValue{header("range", "bytes=0-3"), header("trailer", "x-extra")} {
+		responses, err := runStream(t, c, requestHeadersReq(false, rawHeader(":method", "POST"), header("content-type", "text/plain"), h))
+		if err != nil || len(responses) != 1 || responses[0].GetImmediateResponse().GetStatus().GetCode() != 400 {
+			t.Fatal("partial request accepted", err)
+		}
+	}
+	responses, err := runStream(t, c, responseHeadersReq(false, rawHeader(":status", "206"), header("content-type", "text/plain"), header("content-range", "bytes 0-3/20")), responseBodyReq("DEMO", true))
+	if err != nil || len(responses) != 2 {
+		t.Fatal("missing response", err)
+	}
+	mutation := responses[0].GetResponseHeaders().GetResponse().GetHeaderMutation()
+	requireHeader(t, mutation, ":status", "502")
+	if !strings.Contains(strings.Join(mutation.GetRemoveHeaders(), ","), "content-range") || string(responses[1].GetResponseBody().GetResponse().GetBodyMutation().GetBody()) != blockedHeadersBody {
+		t.Fatal("partial representation released")
+	}
+}

@@ -149,6 +149,13 @@ class ForwarderTests(unittest.TestCase):
             fluent_upstream=self._upstream_url("/v1/fluent"),
         )
 
+    def test_ipv6_loopback(self):
+        host, _ = forwarder.parse_listen("[::1]:4319")
+        if not forwarder.socket.has_ipv6:
+            self.skipTest("IPv6 unavailable")
+        with forwarder.LogsForwarderServer((host, 0), self.scanner, None, None) as server:
+            self.assertEqual(server.server_address[0], "::1")
+
     def _upstream_url(self, path):
         return f"http://127.0.0.1:{self.upstream.server_address[1]}{path}"
 
@@ -361,6 +368,15 @@ class ForwarderTests(unittest.TestCase):
             with self.subTest(body=body[:80]):
                 status, _headers, _data = self._post("/v1/fluent", body)
                 self.assertIn(status, (400, 413))
+        self.assertEqual(self.upstream.requests, [])
+
+    def test_configured_output_limit(self):
+        bounded = self._make_forwarder(fluent_upstream=self._upstream_url("/v1/fluent"),
+                                       max_body_bytes=25)
+        bounded.replacement = b"x" * 64
+        status, _, _ = request(bounded.server_port, "POST", "/v1/fluent",
+                               body=b'{"x":"DEMO-123456"}', headers={"Content-Type": "application/json"})
+        self.assertEqual(status, 413)
         self.assertEqual(self.upstream.requests, [])
 
     def test_body_limit_is_enforced_before_forwarding(self):

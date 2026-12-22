@@ -384,3 +384,19 @@ fn shared_checksum_is_reported_once() {
         );
     }
 }
+
+#[test]
+fn operator_card_check_precedes_either_pack() {
+    let card = presets::FINANCE.iter().find(|rule| rule.luhn).unwrap();
+    let rules = presets::expand_with_luhn(&["finance", "pii-kr"], &[card.pattern], &[0]).unwrap();
+    assert_eq!(rules.luhn, [0]);
+    assert_eq!(
+        rules
+            .sources
+            .iter()
+            .filter(|s| s.as_str() == card.pattern)
+            .count(),
+        1
+    );
+    assert!(presets::expand_with_luhn(&["finance"], &[], &[0]).is_err());
+}
