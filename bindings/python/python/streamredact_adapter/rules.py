@@ -161,11 +161,15 @@ def expand_presets(presets, patterns, luhn=()):
     luhn = list(luhn)
     names = [f"pattern/{i}" for i in range(len(patterns))]
     known = set(preset_names())
+    checked_presets = set()
     for preset in presets:
         if preset not in known:
             raise ValueError(f"unknown preset {preset!r}; choose from {sorted(known)}")
         for name, pattern, checked in preset_rules(preset):
             if checked:
+                if pattern in checked_presets:
+                    continue
+                checked_presets.add(pattern)
                 luhn.append(len(patterns))
             patterns.append(pattern)
             names.append(f"{preset}/{name}")

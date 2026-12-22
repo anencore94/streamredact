@@ -1,4 +1,5 @@
-//! Built-in rule packs for common credentials and Korean personal data.
+//! Built-in rule packs for common credentials, Korean and global personal
+//! data, and financial identifiers.
 //!
 //! A preset is an ordinary list of bounded regexes. Expand it with
 //! [`expand`] and compile the result with [`crate::Policy::compile_with_luhn`],
@@ -110,14 +111,57 @@ pub const PII_KR: &[PresetRule] = &[
     },
 ];
 
+/// Global personal data: email, IBAN and international phone numbers.
+pub const PII_GLOBAL: &[PresetRule] = &[
+    rule(
+        "email",
+        r"\b[A-Za-z0-9](?:[A-Za-z0-9._%+-]{0,62}[A-Za-z0-9])?@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.){1,10}[A-Za-z]{2,24}\b",
+    ),
+    rule(
+        "iban",
+        r"\b(?:A[DELTZ]|B[AEGHRY]|C[HRYZ]|D[EKO]|E[EGS]|F[IOR]|G[BEILRT]|H[NRU]|I[ELQST]|JO|K[WZ]|L[BCITUVY]|M[CDEKNRTU]|N[ILO]|OM|P[KLST]|QA|R[OS]|S[ACDEIKMOTV]|T[LNR]|UA|V[AG]|XK)[0-9]{2}(?:[ -]?[A-Z0-9]){11,30}\b",
+    ),
+    rule(
+        "international-phone",
+        r"(?:\+[1-9]|\b00[1-9])(?:[ .-]?[0-9]){6,14}\b",
+    ),
+];
+
+/// Financial identifiers: labeled bank details and Luhn-checked payment cards.
+pub const FINANCE: &[PresetRule] = &[
+    rule(
+        "bank-account-number",
+        r"\b(?:bank[ \t]{1,8})?(?:account|acct)(?:[ \t]{1,8}(?:number|num|no\.?))?(?:[ \t]{0,8}[:=#][ \t]{0,8}|[ \t]{1,8})(?:[0-9][ -]?){5,16}[0-9]\b",
+    ),
+    rule(
+        "routing-number",
+        r"\b(?:(?:aba|ach)[ \t]{1,8}routing|routing|transit)(?:[ \t]{1,8}(?:number|num|no\.?))?(?:[ \t]{0,8}[:=#][ \t]{0,8}|[ \t]{1,8})[0-9]{9}\b",
+    ),
+    rule(
+        "sort-code",
+        r"\bsort[ \t]{1,8}code(?:[ \t]{1,8}(?:number|num|no\.?))?(?:[ \t]{0,8}[:=#][ \t]{0,8}|[ \t]{1,8})[0-9]{2}[- ]?[0-9]{2}[- ]?[0-9]{2}\b",
+    ),
+    rule(
+        "swift-bic",
+        r"\b(?:swift(?:[ \t]{0,8}/[ \t]{0,8}bic)?|bic)(?:[ \t]{1,8}code)?(?:[ \t]{0,8}[:=#][ \t]{0,8}|[ \t]{1,8})[A-Z]{4}[A-Z]{2}[A-Z0-9]{2}(?:[A-Z0-9]{3})?\b",
+    ),
+    PresetRule {
+        name: "payment-card",
+        pattern: r"\b[0-9](?:[ -]?[0-9]){12,18}\b",
+        luhn: true,
+    },
+];
+
 /// Names accepted by [`rules`] and [`expand`].
-pub const NAMES: &[&str] = &["secrets", "pii-kr"];
+pub const NAMES: &[&str] = &["secrets", "pii-kr", "pii-global", "finance"];
 
 /// Return the rules in a named preset.
 pub fn rules(name: &str) -> Option<&'static [PresetRule]> {
     match name {
         "secrets" => Some(SECRETS),
         "pii-kr" => Some(PII_KR),
+        "pii-global" => Some(PII_GLOBAL),
+        "finance" => Some(FINANCE),
         _ => None,
     }
 }
@@ -156,6 +200,15 @@ pub fn expand(presets: &[&str], patterns: &[&str]) -> Result<Expanded, PolicyErr
         }
         let pack = rules(name).ok_or(PolicyError("unknown preset name"))?;
         for rule in pack {
+            // The Korean and finance packs share a checksum rule. Keep
+            // operator indices intact and report the first selected pack.
+            if out
+                .luhn
+                .iter()
+                .any(|&i| rule.luhn && out.sources[i] == rule.pattern)
+            {
+                continue;
+            }
             if rule.luhn {
                 out.luhn.push(out.sources.len());
             }

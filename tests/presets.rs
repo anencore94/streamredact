@@ -69,7 +69,7 @@ fn every_secret_rule_matches_its_sample_in_context_and_at_every_split() {
     let (policy, rules) = policy(&["secrets"]);
     let samples = secret_samples();
     assert_eq!(samples.len(), presets::SECRETS.len(), "one sample per rule");
-    for (name, value) in samples {
+    for (name, value) in &samples {
         let text = format!("config:\n  token = \"{value}\"\n");
         let expected = format!("secrets/{name}");
         assert_eq!(
@@ -164,6 +164,202 @@ fn operator_patterns_come_first_and_presets_reject_bad_names() {
     }
 }
 
+fn global_samples() -> Vec<(&'static str, String)> {
+    vec![
+        ("email", "alice.smith+tag@sub.example.co.kr".to_owned()),
+        ("iban", "DE89 3704 0044 0532 0130 00".to_owned()),
+        ("iban", format!("GB82{}", "WEST12345698765432")),
+        ("international-phone", "+1 415 555 2671".to_owned()),
+        ("international-phone", "0033 1 42 68 53 00".to_owned()),
+    ]
+}
+
+fn finance_samples() -> Vec<(&'static str, String)> {
+    vec![
+        (
+            "bank-account-number",
+            "account number: 001234567890".to_owned(),
+        ),
+        ("bank-account-number", "Bank Account # 1234-5678".to_owned()),
+        ("routing-number", "routing number: 021000021".to_owned()),
+        ("sort-code", "sort code 12-34-56".to_owned()),
+        ("swift-bic", "SWIFT/BIC: DEUTDEFF500".to_owned()),
+        ("payment-card", "card 4111 1111 1111 1111".to_owned()),
+    ]
+}
+
+#[test]
+fn global_and_finance_rules_match_in_context_and_at_every_split() {
+    for (pack, expected_pack, samples) in [
+        ("pii-global", presets::PII_GLOBAL, global_samples()),
+        ("finance", presets::FINANCE, finance_samples()),
+    ] {
+        let (policy, rules) = policy(&[pack]);
+        for (name, value) in &samples {
+            let text = format!("field: \"{value}\"\n");
+            let expected = format!("{pack}/{name}");
+            assert_eq!(
+                first(&policy, &rules, text.as_bytes()),
+                Some(expected.clone()),
+                "{pack}/{name}"
+            );
+            for split in 0..=text.len() {
+                let mut scan = policy.scan();
+                scan.push(&text.as_bytes()[..split]);
+                scan.push(&text.as_bytes()[split..]);
+                let hit = scan.finish().unwrap();
+                assert_eq!(
+                    rules.names[hit.rule], expected,
+                    "{pack}/{name} split at {split}"
+                );
+            }
+        }
+        let names: Vec<_> = expected_pack.iter().map(|r| r.name).collect();
+        for sample in &samples {
+            assert!(names.contains(&sample.0), "unexpected sample {}", sample.0);
+        }
+        for name in names {
+            assert!(
+                samples.iter().any(|(sample, _)| *sample == name),
+                "{pack}/{name} has no sample"
+            );
+        }
+    }
+}
+
+#[test]
+fn global_rules_ignore_near_misses_and_overlong_inputs() {
+    let (policy, rules) = policy(&["pii-global"]);
+    let clean = [
+        "not-an-email".to_owned(),
+        "user@localhost".to_owned(),
+        "user@example.c".to_owned(),
+        format!("{}@example.com", rep('a', 65)),
+        format!("user@{}.com", rep('b', 64)),
+        "DE893704004405".to_owned(), // 14 characters, below IBAN minimum
+        format!("DE89{}", rep('1', 31)), // 35 characters, above IBAN maximum
+        "ZZ82WEST12345698765432".to_owned(), // not an IBAN country
+        "+0123456789".to_owned(),    // country code cannot start with zero
+        "+1 23456".to_owned(),       // too few digits
+        format!("+1{}", rep('2', 15)), // 16 digits, above E.164 maximum
+        "415-555-2671".to_owned(),   // no international prefix
+    ];
+    for text in clean {
+        assert_eq!(first(&policy, &rules, text.as_bytes()), None, "{text}");
+    }
+    let positive = [
+        "tel +82 10-1234-5678",
+        "iban: gb82 west 1234 5698 7654 32",
+        "mail <Alice.Smith@Example.COM>",
+    ];
+    for text in positive {
+        assert!(first(&policy, &rules, text.as_bytes()).is_some(), "{text}");
+    }
+}
+
+#[test]
+fn finance_rules_require_labels_and_valid_luhn() {
+    let (policy, rules) = policy(&["finance"]);
+    let clean = [
+        "order 001234567890",
+        "12-34-56",
+        "DEUTDEFF500",
+        "account 12345",
+        "account number: 111111111111111111",
+        "routing number: 0210000210",
+        "sort code 12-34-567",
+        "SWIFT/BIC: DEUTDEFF50",
+        "card 4111 1111 1111 1112", // Luhn failure
+        "account balance: 5000000",
+    ];
+    for text in clean {
+        assert_eq!(first(&policy, &rules, text.as_bytes()), None, "{text}");
+    }
+    let positive = [
+        ("bank-account-number", "acct 12345678901234567"),
+        ("routing-number", "ABA routing no. 021000021"),
+        ("sort-code", "Sort Code: 123456"),
+        ("swift-bic", "bic code DEUTDEFF"),
+        ("payment-card", "5555-5555-5555-4444"),
+    ];
+    for (name, text) in positive {
+        assert_eq!(
+            first(&policy, &rules, text.as_bytes()),
+            Some(format!("finance/{name}")),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn escaped_forms_do_not_match_without_decoding() {
+    let (policy, rules) = policy(&["pii-global", "finance"]);
+    let literal = [
+        r#"{"email":"alice@example.com"}"#,
+        r#"{"iban":"GB82WEST12345698765432"}"#,
+        r#"{"phone":"+1 415 555 2671"}"#,
+        r#"{"account":"account number: 123456789"}"#,
+    ];
+    for text in literal {
+        assert!(first(&policy, &rules, text.as_bytes()).is_some(), "{text}");
+    }
+    let escaped = [
+        r#"{"email":"alice\u0040example.com"}"#,
+        r#"{"email":"alice\@example.com"}"#,
+        r#"{"iban":"GB82\u0057EST12345698765432"}"#,
+        r#"{"phone":"\u002b1 415 555 2671"}"#,
+        r#"{"account":"account\u0020number: 123456789"}"#,
+        r#"{"account":"acct\u003a123456789"}"#,
+    ];
+    for text in escaped {
+        assert_eq!(first(&policy, &rules, text.as_bytes()), None, "{text}");
+    }
+}
+
+#[test]
+fn new_presets_match_between_combined_reference_and_single_rule_policies() {
+    let all = presets::expand(&["pii-global", "finance"], &[]).unwrap();
+    let combined = Policy::compile_with_luhn(&all.patterns(), &[], &all.luhn).unwrap();
+    for (pack, samples) in [
+        ("pii-global", global_samples()),
+        ("finance", finance_samples()),
+    ] {
+        let (single, single_rules) = policy(&[pack]);
+        for (name, value) in &samples {
+            let text = format!("prefix {value} suffix").into_bytes();
+            let expected_name = format!("{pack}/{name}");
+            let single_hit = first(&single, &single_rules, &text).unwrap();
+            assert_eq!(single_hit, expected_name);
+            let combined_hit = first(&combined, &all, &text).unwrap();
+            assert_eq!(combined_hit, expected_name);
+        }
+    }
+    let luhn_rules: Vec<_> = all
+        .sources
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| !all.luhn.contains(index))
+        .map(|(_, source)| source.as_str())
+        .collect();
+    let combined = Policy::compile(&luhn_rules, &[]).unwrap();
+    let reference = Policy::compile_reference(&luhn_rules, &[]).unwrap();
+    for text in [
+        "mail alice@example.com",
+        "iban DE89 3704 0044 0532 0130 00",
+        "tel +1 415 555 2671",
+        "account number: 001234567890",
+        "SWIFT/BIC: DEUTDEFF500",
+        "not an email user@localhost",
+        "escaped alice\\@example.com",
+    ] {
+        assert_eq!(
+            first(&combined, &all, text.as_bytes()),
+            first(&reference, &all, text.as_bytes()),
+            "{text}"
+        );
+    }
+}
+
 #[test]
 fn every_preset_compiles_alone_with_the_combined_and_reference_matchers() {
     for name in presets::NAMES {
@@ -174,5 +370,17 @@ fn every_preset_compiles_alone_with_the_combined_and_reference_matchers() {
         }
         let rules = presets::expand(&[name], &[]).unwrap();
         Policy::compile_with_luhn(&rules.patterns(), &[], &rules.luhn).unwrap();
+    }
+}
+
+#[test]
+fn shared_checksum_is_reported_once() {
+    for names in [["pii-kr", "finance"], ["finance", "pii-kr"]] {
+        let (p, rules) = policy(&names);
+        assert_eq!(rules.luhn.len(), 1);
+        assert_eq!(
+            first(&p, &rules, b"4111 1111 1111 1111"),
+            Some(format!("{}/payment-card", names[0]))
+        );
     }
 }
