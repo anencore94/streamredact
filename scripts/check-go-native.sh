@@ -17,6 +17,7 @@ CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="-C target-feature=+simd128" cargo
     -- -C link-arg=--max-memory=67108864
 export STREAMREDACT_WASM="$root/bindings/wasm/target/wasm32-unknown-unknown/release/streamredact_wasm.wasm"
 (cd bindings/go && go test -race -tags streamredact_native -mod=readonly -count=1 -v -timeout 240s ./...)
+(cd integration/grpc && go test -race -tags streamredact_native -mod=readonly -count=1 -v -timeout 240s ./...)
 unset STREAMREDACT_WASM
 # Exercise the compatibility decoder used on older Go toolchains.
 (cd bindings/go && GOEXPERIMENT=nojsonv2 go test -tags streamredact_native -mod=readonly -count=1 -run '^(TestJSON|FuzzInspectJSON)' .)

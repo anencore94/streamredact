@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/edge.yml'
       - 'integration/extauthz/**'
+      - 'integration/envoy/**'
       - 'bindings/go/**'
       - 'bindings/wasm/**'
       - 'Cargo.toml'
@@ -21,5 +22,8 @@ jobs:
       - run: rustup component add llvm-tools-preview
       - run: scripts/build-go-native.sh
       - run: integration/extauthz/check.sh
+        env:
+          GOTOOLCHAIN: go1.27.4
+      - run: integration/envoy/check.sh
         env:
           GOTOOLCHAIN: go1.27.4

@@ -478,6 +478,11 @@ probe=$(mktemp -d)
 python -I integration/optional/test_mcp_go.py "$probe/client"
 ```
 
+## Go gRPC client interceptors
+
+The [Go client guard](grpc.md) checks unary requests before dispatch and replies before returning them. Streaming checks apply to each message independently. Previously accepted messages may already have reached the server.
+
+
 ## FastMCP 3 server
 
 Use this checkout integration for a standalone FastMCP server that executes

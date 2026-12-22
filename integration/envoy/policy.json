@@ -1,0 +1,4 @@
+{
+  "dlp_patterns": ["\\bDEMO-[0-9]{6}\\b"],
+  "dlp_proximity": [["account", "transfer", 12]]
+}
