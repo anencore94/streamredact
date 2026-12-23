@@ -39,13 +39,13 @@ traces need independent controls.
 ## Prove what reaches the receiver
 
 Start in the repository root with Python 3.12. This example
-works with the published 0.3.0 wheel. It opens a loopback server on an
+works with the published 0.4.0 wheel. It opens a loopback server on an
 ephemeral port. No credentials or external services are needed at runtime.
 
 ```sh
 python -m venv .venv
 . .venv/bin/activate
-python -m pip install 'streamredact==0.3.0'
+python -m pip install 'streamredact==0.4.0'
 python -I examples/egress.py
 python -I integration/optional/test_egress.py -v
 ```
@@ -175,13 +175,13 @@ async def read_report(trusted_url, path):
 
 ## LiteLLM
 
-Use a checkout build for tool histories. **The 0.3.0 unified hook can miss
+Use 0.4.0 for tool histories. **The 0.3.0 unified hook can miss
 escaped arguments or calls without accompanying text.** Keep untrusted
 tool histories off that release. Verify the exact proxy version and route
 before enabling enforcement.
 
 ```sh
-python -m pip install './bindings/python[litellm]' 'litellm[proxy]==1.113.0'
+python -m pip install 'streamredact[litellm]==0.4.0' 'litellm[proxy]==1.113.0'
 python -Es integration/test_litellm_unified.py -v
 ```
 

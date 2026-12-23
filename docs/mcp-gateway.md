@@ -1,6 +1,6 @@
 # Guard tool calls at an MCP gateway
 
-Available in 0.3.0. Use the ContextForge plugin when the gateway already decoded
+Available since 0.3.0. Use the ContextForge plugin when the gateway already decoded
 tool arguments. Use the Go handler when you control the HTTP hop to one fixed
 server. Both examples use synthetic identifiers matching `DEMO-[0-9]{6}`.
 
@@ -92,13 +92,13 @@ finish before a session can be deleted. Capacity exhaustion returns 503.
 
 ## ContextForge
 
-Install `streamredact[contextforge]==0.3.0` in a compatible gateway environment and merge the
+Install `streamredact[contextforge]==0.4.0` in a compatible gateway environment and merge the
 [sequential entry](../examples/mcp/contextforge.yaml) into its plugin configuration.
 Enable plugins and enforce violations before tool dispatch. In a fresh Python
 3.12 environment, test the manager without installing a full gateway.
 
 ```sh
-python -m pip install 'streamredact[contextforge]==0.3.0'
+python -m pip install 'streamredact[contextforge]==0.4.0'
 python -I integration/optional/test_contextforge.py Hooks.test_manager -v
 ```
 
@@ -106,7 +106,7 @@ The pre-hook checks names and decoded arguments, including keys. It cannot
 recover duplicate keys discarded by the host. The post-hook copies text-only
 results, masks string values including structured content and metadata, and
 denies residual matches. It does not redact headers or binary data. Fields
-are independent in 0.3.0. A [checkout option](interceptors.md#joined-text-blocks)
+are independent in 0.3.0. A [0.4.0 option](interceptors.md#joined-text-blocks)
 checks text concatenated across blocks. Install `./bindings/python[contextforge]`
 to run the complete checkout test file. Set payload and concurrency limits before invoking these
 synchronous scans inside async hooks. Validate the tool schema after masking.

@@ -26,7 +26,7 @@ If a known JSON key always contains a secret, drop that key before serialization
 From a checkout in a Python 3.10+ virtual environment, run the [example](../examples/streaming/media_text.py). It starts with synthetic recognition results. No model, media file or API key is needed.
 
 ```sh
-python -m pip install streamredact==0.3.0
+python -m pip install streamredact==0.4.0
 python -I examples/streaming/media_text.py
 ```
 

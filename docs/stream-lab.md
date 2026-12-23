@@ -64,7 +64,7 @@ Run the following from the checkout with Chrome, Node 24, Rust with the WebAssem
 ```sh
 npm ci --prefix examples/stream-lab --ignore-scripts
 python3.12 -m venv dist/lab-python
-dist/lab-python/bin/python -m pip install --only-binary=:all: streamredact==0.3.0
+dist/lab-python/bin/python -m pip install --only-binary=:all: streamredact==0.4.0
 LAB_PYTHON="$PWD/dist/lab-python/bin/python" sh examples/stream-lab/verify.sh
 ```
 

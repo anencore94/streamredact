@@ -12,7 +12,7 @@ Open [index.html](index.html) locally to compare and play the saved files. To ma
 Use a fresh Python 3.12 environment. The speech package may require a C compiler. The OCR adapter needs Tesseract's English model. The commands download dependencies and the model, then run locally.
 
 ```sh
-python -m pip install streamredact==0.3.0 -r examples/media/requirements.txt
+python -m pip install streamredact==0.4.0 -r examples/media/requirements.txt
 work=$(mktemp -d)
 curl -fsSL https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/eng.traineddata -o "$work/eng.traineddata"
 MEDIA_TESSDATA="$work" sh scripts/check-media.sh python
