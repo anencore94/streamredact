@@ -2,7 +2,23 @@
 
 **Redact sensitive bytes before they leave your stream.**
 
-Embed a Rust inspection engine in an agent, gateway or log exporter. It matches across chunks, masks selected JSON strings without building an object tree, and lets you block a request before opening the upstream connection.
+StreamRedact is a Rust library for streaming log redaction, JSON masking and data loss prevention in LLM gateways and MCP tools. Use it from Rust, Python, Go or the CLI. A match can span multiple reads.
+
+[**Try streaming redaction in your browser**](https://anencore94.github.io/streamredact/) · [Python and CLI quickstart](#quickstart) · [Rust example](CRATE.md#try-it-in-a-new-project) · [Go SDK](docs/go-sdk.md)
+
+A customer ID arrives in two chunks. Neither chunk matches the whole pattern on its own.
+
+```text
+Read 1    customer=DEMO-12
+Read 2    3456 status=ready
+Replace   customer=[ID] status=ready
+```
+
+| What do you need? | Where to start |
+| --- | --- |
+| Remove or replace IDs as logs arrive | [Streaming regex and literal matching](docs/stream-redaction.md) |
+| Mask selected fields in serialized JSON, including escaped text | [JSON paths without a full object tree](docs/json-stream.md) |
+| Stop a request before the provider receives any bytes | [Hold the bounded request and inspect it before connecting](docs/egress.md#prove-what-reaches-the-receiver) |
 
 ```text
 Agent or gateway → final edits → serialize → StreamRedact → compress / sign → TLS → provider
@@ -26,7 +42,7 @@ Synthetic 1 MiB decoded fields on Apple M2. Compare within a row. The JSON rows 
 
 **Need zero provider bytes on denial?** Hold the entire bounded request until it passes. Streaming redaction can release earlier bytes and cannot recall them. Only configured fields are covered.
 
-**[Try it in your browser](https://anencore94.github.io/streamredact/)** · [Download offline (0.4.0)](https://github.com/anencore94/streamredact/releases/download/v0.4.0/stream-lab.html) · [Demo walkthrough](docs/stream-lab.md) · [README for coding agents](README.agent.md) · [Rust API](docs/stream-redaction.md) · MIT
+[Download offline (0.4.0)](https://github.com/anencore94/streamredact/releases/download/v0.4.0/stream-lab.html) · [Demo walkthrough](docs/stream-lab.md) · [README for coding agents](README.agent.md) · [Rust API](docs/stream-redaction.md) · MIT
 
 **[0.4.0 release and Python wheels](https://github.com/anencore94/streamredact/releases/tag/v0.4.0)** · [PyPI 0.4.0](https://pypi.org/project/streamredact/0.4.0/) · [crates.io](https://crates.io/crates/streamredact/0.4.0) · [Changelog](CHANGELOG.md) · [Run a three-route LiteLLM pilot](docs/rollout.md#repeat-a-local-rollout)
 
