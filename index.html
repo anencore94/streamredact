@@ -2,7 +2,13 @@
 <html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; connect-src 'none'">
-<title>StreamRedact · Byte lab</title>
+<title>Streaming redaction demo for logs and LLM output | StreamRedact</title>
+<meta name="description" content="Split a synthetic ID across chunks, mask it with a regex or block the whole request. Run StreamRedact locally in your browser and copy a working Python example.">
+<link rel="canonical" href="https://anencore94.github.io/streamredact/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://anencore94.github.io/streamredact/">
+<meta property="og:title" content="StreamRedact · Try streaming redaction across chunk boundaries">
+<meta property="og:description" content="Watch a split ID disappear from a log stream, then compare replacement with blocking. Runs locally in your browser.">
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f2f5ef;color:#17372f;font:1rem/1.5 system-ui,sans-serif}main{overflow-wrap:anywhere;max-width:960px;padding:30px 22px;margin:auto}header,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}header{border-bottom:1px solid #cad7cf;padding-bottom:18px;font-weight:720}small,label,footer{font-size:0.8125rem}small{font-weight:600;color:#396557}h1{font-size:clamp(1.875rem,5vw,3rem);line-height:1.08;letter-spacing:-.045em;margin:32px 0 10px}p{margin:0 0 22px}section{padding:22px;background:white;border:1px solid #d2ddd4;border-radius:16px;margin-top:14px}label{display:block;font-weight:650}input,textarea,select,button{font:inherit;color:inherit;accent-color:#0c7654}textarea,input[type=text],select,button{width:100%;background:#fafbf9;border:1px solid #bccdc3;border-radius:8px;padding:10px;margin-top:6px}textarea,input[type=text],pre,#packets,b{font:0.9375rem/1.6 ui-monospace,monospace}textarea{resize:vertical}button{cursor:pointer;width:auto;background:#beffad;color:#143528;padding:8px 16px;font-weight:700}button:hover{background:#e4ffcf}.controls,.metrics{display:grid;gap:16px;grid-template-columns:2fr 1fr 1fr;margin-top:10px}.metrics{grid-template-columns:repeat(3,1fr);border-top:1px solid #46655d;padding-top:15px}.metrics b{display:block;font-size:1.4375rem;color:white}.screen{background:#11382f;color:#b9d9c8;font-size:0.8125rem}#packets{max-height:125px;overflow:auto;margin:12px 0 20px}#packets span{display:inline-block;border-radius:5px;border:1px solid #548e79;margin:2px;padding:3px 7px;white-space:pre-wrap;max-width:100%;overflow-wrap:anywhere}#packets span:last-child{background:#e1ffc7;color:#153b32}pre{white-space:pre-wrap;overflow-wrap:anywhere;color:#c8ffac;min-height:30px;font-size:1.125rem;margin:6px 0 16px}input[type=range]{width:100%;margin:16px 0}footer{margin:22px 0;overflow-wrap:anywhere}a{color:inherit}#err{color:#9e2419}#err:empty{display:none}
 @media(max-width:620px){main{padding:18px 12px}section{padding:15px}.controls{grid-template-columns:1fr 1fr}.controls label:first-child{grid-column:1/-1}.metrics{gap:8px}.metrics b{font-size:1.125rem}}
@@ -52,11 +58,18 @@ button[aria-pressed=true]{background:#165840;color:white}
 [aria-invalid=true]{border:2px solid #9e2419!important}
 #status{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 @media(forced-colors:active){button[aria-pressed=true]{outline:2px solid Highlight}}
+#preview{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:0 0 16px;font-size:.94rem}
+#preview code{white-space:pre-wrap;padding:4px 8px;background:white;border:1px solid #bccdc3;border-radius:5px}
+#preview mark{background:#ccf8b9;color:#143528}
+#guide p{margin:6px 0 14px}
+#guide p:last-child{margin-bottom:0}
+#guide a{text-underline-offset:3px}
 </style>
 <main>
 <header>▰ &nbsp; StreamRedact &nbsp; / &nbsp; Byte lab <small>● &nbsp; Runs locally · Rust + WebAssembly</small></header>
-<h1>Split the ID. Keep the sentence.</h1>
-<p>Try a split match in your browser. Remove the ID, replace it with [ID], or hold the whole field and block delivery.</p>
+<h1>Streaming redaction across chunks</h1>
+<p>Try a log line or an LLM reply. Change the chunk size and replay each read. Your input stays in this tab.</p>
+<div id="preview">Example with Replace <code>=<mark>DEMO-12</mark></code> <code><mark>3456</mark>  st</code> → <code>=[ID]  st</code></div>
 <nav aria-label="Jump to">
 <a href="#settings">Settings</a><a href="#output">Output</a><a href="#python">Python</a>
 </nav>
@@ -101,6 +114,12 @@ Install with <code>python -m pip install streamredact</code> in a Python 3.10+ v
 The snippet includes your input and runs the entire field. Long lines wrap only on screen.
 <textarea id="code" aria-label="Python example" wrap="soft" readonly spellcheck="false" rows="9"></textarea>
 <div role="status" id="feedback"></div>
+</section>
+<section id="guide" aria-labelledby="where">
+<h2 id="where">Where should I redact sensitive data?</h2>
+<p><strong>Logs and LLM output.</strong> A regex applied separately to each chunk can miss a split ID. StreamRedact keeps enough bytes to decide a match across reads. Try <strong>Replace</strong> with one byte per read, then <a href="https://github.com/anencore94/streamredact/blob/main/docs/stream-redaction.md">use the Rust streaming API</a>.</p>
+<p><strong>JSON masking.</strong> The lab scans one text field. For serialized JSON, the <a href="https://github.com/anencore94/streamredact/blob/main/docs/json-stream.md">JSON path adapter</a> decodes selected strings without building a full object tree. It can match <code>DEMO-123456</code> even when the hyphen is written as <code>&#92;u002D</code>.</p>
+<p><strong>LLM gateways and MCP tools.</strong> Streaming cannot recall bytes already sent. Select <strong>Block request</strong> to simulate holding a field until the verdict. For zero bytes on denial, <a href="https://github.com/anencore94/streamredact/blob/main/docs/egress.md">check the entire bounded request before connecting</a>. The counters here simulate delivery locally.</p>
 </section>
 <footer><div class="links"><a href="#settings">Back to settings</a>
 <a href="https://github.com/anencore94/streamredact#quickstart">Quickstart</a> <a href="https://github.com/anencore94/streamredact/blob/main/examples/streaming/recipes.py">Five recipes</a></div>
