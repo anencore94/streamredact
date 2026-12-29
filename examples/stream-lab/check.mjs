@@ -24,6 +24,11 @@ try {
     page.on('request',r=>{if(/^https?:/.test(r.url()))issues.push(r.url())});
     await page.goto(pathToFileURL(resolve('dist/stream-lab.html')).href);
     await page.waitForFunction(()=>document.querySelector('#stage').textContent.startsWith('Finished'),null,{timeout:7000});
+    assert.match(await page.title(), /Streaming redaction.*StreamRedact/);
+    assert.equal(await page.locator('link[rel=canonical]').getAttribute('href'),
+      'https://anencore94.github.io/streamredact/');
+    assert.match(await page.locator('meta[name=description]').getAttribute('content'), /Python/);
+    assert.equal(await page.locator('#guide a').count(), 3);
     assert.equal(await page.textContent('#out'),'job=72  customer=  status=ready');
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     await checkAccessibility(page);
